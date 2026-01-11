@@ -2,6 +2,9 @@
 
 #include <functional>
 #include <unordered_set>
+#include <algorithm>
+
+#include "player/auto_play_constant.h"
 
 namespace MMW = MikuMikuWorld;
 
@@ -107,14 +110,89 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
         }
         InterpolateHoldStep(ht.steps, prev_ms, prev_lane, ht.end.delay_ms,
                             ht.end.lane, prev_ease);
-        ret.holds.push_back(ht);
+        ret.holds.push_back(std::move(ht));
     }
 
+    std::vector<psh::NoteTouch> notes;
+    std::unordered_set<int> used_note_ids;
     for (const auto &[id, note] : score.notes) {
         if (hold_note_ids.find(id) == hold_note_ids.end()) {
-            ret.notes.push_back(NoteToTouch(note, score));
+            notes.push_back(NoteToTouch(note, score));
         }
     }
+
+    std::sort(notes.begin(), notes.end(),
+              [](const NoteTouch &a, const NoteTouch &b) {
+                  return a.delay_ms < b.delay_ms;
+              });
+
+    for (int i = 0; i < notes.size(); ++i) {
+        if (used_note_ids.find(i) != used_note_ids.end()) {
+            continue;
+        }
+        NoteTouch &n = notes[i];
+        if (n.flick != MMW::FlickType::None || !n.friction) {
+            continue;
+        }
+
+        used_note_ids.insert(i);
+        HoldTouch ht;
+        NoteTouch *start = &n;
+        for (int j = i - 1; j >= 0; --j) {
+            if (used_note_ids.find(j) != used_note_ids.end()) {
+                continue;
+            }
+            NoteTouch &p = notes[j];
+            int delay_ms = n.delay_ms - p.delay_ms;
+            if (delay_ms > kHoldStepMs) {
+                break;
+            }
+            if (delay_ms == 0 || std::abs(n.lane - p.lane) / delay_ms > kMaxLaneSpeed) {
+                continue;
+            }
+            start = &p;
+            used_note_ids.insert(j);
+            break;
+        }
+        ht.start = *start;
+
+        NoteTouch *prev = &n;
+        for (int j = i + 1; j < notes.size(); ++j) {
+            NoteTouch &curr = notes[j];
+            if (curr.friction) {
+                int delay_ms = curr.delay_ms - prev->delay_ms;
+                if (delay_ms > kHoldStepMs) {
+                    break;
+                }
+                if (delay_ms == 0 || std::abs(curr.lane - prev->lane) / delay_ms >
+                    kMaxLaneSpeed) {
+                    continue;
+                }
+                if (prev->delay_ms != start->delay_ms) {
+                    ht.steps.push_back({prev->delay_ms, prev->lane});
+                }
+                prev = &curr;
+                used_note_ids.insert(j);
+                if (curr.flick != MMW::FlickType::None) {
+                    break;
+                }
+            }
+        }
+        ht.end = *prev;
+
+        if (start == prev) {
+            ret.notes.push_back(*start);
+        } else {
+            ret.holds.push_back(std::move(ht));
+        }
+    }
+
+    for (int i = 0; i < notes.size(); ++i) {
+        if (used_note_ids.find(i) == used_note_ids.end()) {
+            ret.notes.push_back(notes[i]);
+        }
+    }
+
     return ret;
 }
 

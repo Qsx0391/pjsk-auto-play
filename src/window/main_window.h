@@ -52,6 +52,7 @@ private slots:
     void OnStoryStartButtonClicked();
     void OnStoryStopButtonClicked();
     void OnSusLoadByNameClicked();
+    void OnSusMatchSongChanged(int index);
 
 private:
     inline static const QString kDefaultMumuPath = "";

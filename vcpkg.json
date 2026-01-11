@@ -1,0 +1,9 @@
+{
+  "name": "pjsk-auto-play",
+  "version": "0.1.0",
+  "dependencies": [
+    "opencv4",
+    "spdlog",
+    "tesseract"
+  ]
+}

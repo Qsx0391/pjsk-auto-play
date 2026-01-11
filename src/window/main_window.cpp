@@ -98,16 +98,20 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 this,
                 [this, matches]() {
                     sus_matches_cache_ = matches;
+
+                    // 暂时阻塞信号，避免 clear() 触发 OnSusMatchSongChanged
+                    sus_matches_combo_->blockSignals(true);
                     sus_matches_combo_->clear();
                     for (const auto& [song, sim] : matches) {
                         sus_matches_combo_->addItem(song.title);
                     }
-                    sus_match_diff_combo_->clear();
+                    sus_matches_combo_->blockSignals(false);
+
                     if (!matches.empty()) {
-                        for (const auto& d :
-                             matches.front().first.difficulties) {
-                            sus_match_diff_combo_->addItem(d);
-                        }
+                        sus_matches_combo_->setCurrentIndex(0);
+                        OnSusMatchSongChanged(0);
+                    } else {
+                        sus_match_diff_combo_->clear();
                     }
                 },
                 Qt::QueuedConnection);
@@ -389,6 +393,10 @@ void MainWindow::CreateConnections() {
             &MainWindow::OnSusLoadByNameClicked);
     connect(sus_name_edit_, &QLineEdit::returnPressed, this,
             &MainWindow::OnSusLoadByNameClicked);
+
+    connect(sus_matches_combo_,
+            QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &MainWindow::OnSusMatchSongChanged);
 }
 
 void MainWindow::OnMumuPathButtonClicked() {
@@ -620,6 +628,23 @@ void MainWindow::OnSusLoadByNameClicked() {
     }
     status_label_->setText("状态: 正在按歌名加载...");
     psh::SusLoader::LoadSusByName(song, "", false, false);
+}
+
+void MainWindow::OnSusMatchSongChanged(int index) {
+    if (index < 0 || index >= static_cast<int>(sus_matches_cache_.size())) {
+        sus_match_diff_combo_->clear();
+        return;
+    }
+
+    sus_match_diff_combo_->blockSignals(true);
+
+    sus_match_diff_combo_->clear();
+    const auto& song_info = sus_matches_cache_[index].first;
+    for (const auto& diff : song_info.difficulties) {
+        sus_match_diff_combo_->addItem(diff);
+    }
+
+    sus_match_diff_combo_->blockSignals(false);
 }
 
 } // namespace psh

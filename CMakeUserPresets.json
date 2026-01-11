@@ -9,7 +9,7 @@
       "binaryDir": "${sourceDir}/out/build/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_TOOLCHAIN_FILE": "E:/Qsx/git-repo/vcpkg/scripts/buildsystems/vcpkg.cmake",
+        "CMAKE_TOOLCHAIN_FILE": "D:/Qsx/git-repo/vcpkg/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows"
       }
     },
@@ -21,7 +21,7 @@
       "binaryDir": "${sourceDir}/out/build/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "E:/Qsx/git-repo/vcpkg/scripts/buildsystems/vcpkg.cmake",
+        "CMAKE_TOOLCHAIN_FILE": "D:/Qsx/git-repo/vcpkg/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows"
       }
     },
@@ -33,37 +33,27 @@
       "binaryDir": "${sourceDir}/out/build/relwithdebinfo",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_TOOLCHAIN_FILE": "E:/Qsx/git-repo/vcpkg/scripts/buildsystems/vcpkg.cmake",
+        "CMAKE_TOOLCHAIN_FILE": "D:/Qsx/git-repo/vcpkg/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows"
       }
     },
     {
       "hidden": true,
       "name": "Qt-Default",
-      "inherits": "qt6.9.1",
-      "vendor": {
-        "qt-project.org/Default": {
-          "checksum": "lH3sUe9Vp5ARle3mpXQzGg1pv/Y="
-        }
-      }
+      "inherits": "qt6.10.1"
     },
     {
       "hidden": true,
-      "name": "qt6.9.1",
+      "name": "qt6.10.1",
       "inherits": "Qt",
       "environment": {
-        "QTDIR": "E:/Qt/6.9.1/msvc2022_64"
+        "QTDIR": "C:/Qt/6.10.1/msvc2022_64"
       },
       "architecture": {
         "strategy": "external",
         "value": "x64"
       },
-      "generator": "Ninja",
-      "vendor": {
-        "qt-project.org/Version": {
-          "checksum": "2M24+MUHgWXOHdNd8l9GW2ORb7g="
-        }
-      }
+      "generator": "Ninja"
     }
   ],
   "buildPresets": [
@@ -97,10 +87,5 @@
       "configurePreset": "Qt-Release",
       "displayName": "Test Qt Release"
     }
-  ],
-  "vendor": {
-    "qt-project.org/Presets": {
-      "checksum": "ILZ08lAxXNKfChoFWR/MUbqFHyM="
-    }
-  }
+  ]
 }

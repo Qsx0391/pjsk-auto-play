@@ -6,23 +6,6 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-if(MSVC)
-    set(CMAKE_CXX_FLAGS_DEBUG "/MDd /Zi /Ob0 /Od /RTC1 /W3")
-    set(CMAKE_CXX_FLAGS_RELEASE "/MD /O2 /Ob2 /DNDEBUG /W3")
-    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/MD /Zi /O2 /Ob1 /DNDEBUG /W3")
-    set(CMAKE_CXX_FLAGS_MINSIZEREL "/MD /O1 /Ob1 /DNDEBUG /W3")
-else()
-    set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -Wall -Wextra")
-    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -Wall")
-    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-g -O2 -DNDEBUG -Wall")
-    set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -DNDEBUG -Wall")
-endif()
-
-if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Choose the type of build." FORCE)
-    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
-endif()
-
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 find_package(OpenCV REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
@@ -123,6 +106,21 @@ target_link_libraries(${PROJECT_NAME}
         Tesseract::libtesseract
         MikuMikuWorld
 )
+
+if(MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE
+        $<$<CONFIG:Debug>:/W3>
+        $<$<CONFIG:Release>:/W3>
+    )
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        $<$<CONFIG:Release>:NDEBUG>
+    )
+else()
+    set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -Wall -Wextra")
+    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -Wall")
+    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-g -O2 -DNDEBUG -Wall")
+    set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -DNDEBUG -Wall")
+endif()
 
 if (WIN32)
     if (CMAKE_BUILD_TYPE STREQUAL "Release")
