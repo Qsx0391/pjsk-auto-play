@@ -350,7 +350,10 @@ private:
 
 void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
     spdlog::info("Start simple cv auto play");
-    Finalizer finalizer([this]() { spdlog::info("Stop simple cv auto play"); });
+    Finalizer finalizer([this]() { 
+        // DisplayManager::StopDisplay();
+        spdlog::info("Stop simple cv auto play"); 
+    });
 
     try {
         TouchExecutor executor = touch_.CreateExecutor();
@@ -438,7 +441,10 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
 void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
                              const Event& event) {
     spdlog::info("Start SUS play");
-    Finalizer finalizer([this]() { spdlog::info("Stop SUS play"); });
+    Finalizer finalizer([this]() { 
+        // DisplayManager::StopDisplay();
+        spdlog::info("Stop SUS play"); 
+    });
 
     try {
         MMW::ScoreConverter converter;

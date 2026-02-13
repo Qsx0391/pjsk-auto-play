@@ -134,7 +134,7 @@ public:
 
     TouchExecutor CreateExecutor();
 
-    std::vector<cv::Point> GetCurrentTouchPoints();
+    std::vector<std::pair<int, cv::Point>> GetCurrentTouchPoints();
 
 private:
     friend class TouchExecutor;

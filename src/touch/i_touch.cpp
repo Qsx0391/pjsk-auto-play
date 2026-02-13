@@ -226,12 +226,13 @@ TouchController::TouchController(ITouch &touch) : touch_(touch) {
 
 TouchExecutor TouchController::CreateExecutor() { return TouchExecutor(*this); }
 
-std::vector<cv::Point> TouchController::GetCurrentTouchPoints() {
-    std::vector<cv::Point> points;
+std::vector<std::pair<int, cv::Point>>
+TouchController::GetCurrentTouchPoints() {
+    std::vector<std::pair<int, cv::Point>> points;
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto &pair : slot_pos_map_) {
         if (pair.second != kUnusedSlotPos) {
-            points.push_back(pair.second);
+            points.push_back(pair);
         }
     }
     return points;

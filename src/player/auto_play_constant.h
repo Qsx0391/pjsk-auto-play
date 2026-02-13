@@ -81,8 +81,9 @@ inline const std::array<cv::Vec3b, static_cast<int>(SongStatus::Count)> kSongSta
 
 inline const std::string kWindowName = "Screen Show";
 
-constexpr float kMaxLaneSpeed = 0.2f; // lane / ms
-constexpr int   kHoldStepMs   = 200;
+constexpr float kMaxLaneSpeed       = 0.1f; // lane / ms
+constexpr int   kHoldStepMs         = 500;
+constexpr float kLaneCoverThreshold = 0.5f;
 // clang-format on
 
 } // namespace psh

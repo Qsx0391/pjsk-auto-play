@@ -92,6 +92,7 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
         ht.end = NoteToTouch(score.notes.at(hold.end), score);
         hold_note_ids.insert(hold.start.ID);
         hold_note_ids.insert(hold.end);
+
         int prev_ms = ht.start.delay_ms;
         float prev_lane = ht.start.lane;
         MMW::EaseType prev_ease = hold.start.ease;
@@ -100,6 +101,7 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
             const auto &note = score.notes.at(step.ID);
             int curr_ms = AccumulateTicks(note.tick, 480, score.tempoChanges);
             float curr_lane = note.lane + note.width / 2.0;
+
             if (step.type != MMW::HoldStepType::Skip) {
                 InterpolateHoldStep(ht.steps, prev_ms, prev_lane, curr_ms,
                                     curr_lane, prev_ease);
@@ -114,7 +116,6 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
     }
 
     std::vector<psh::NoteTouch> notes;
-    std::unordered_set<int> used_note_ids;
     for (const auto &[id, note] : score.notes) {
         if (hold_note_ids.find(id) == hold_note_ids.end()) {
             notes.push_back(NoteToTouch(note, score));
@@ -126,70 +127,124 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
                   return a.delay_ms < b.delay_ms;
               });
 
-    for (int i = 0; i < notes.size(); ++i) {
-        if (used_note_ids.find(i) != used_note_ids.end()) {
-            continue;
+    std::vector<psh::NoteTouch> filtered_notes;
+    filtered_notes.reserve(notes.size());
+
+    for (const auto &n : notes) {
+        bool is_covered = false;
+
+        if (n.friction && n.flick == MMW::FlickType::None) {
+            for (const auto &h : ret.holds) {
+
+                if (n.delay_ms < h.start.delay_ms ||
+                    n.delay_ms > h.end.delay_ms) {
+                    continue;
+                }
+
+                float hold_lane_at_t = -999.0f;
+                int t = n.delay_ms;
+
+                int prev_t = h.start.delay_ms;
+                float prev_l = h.start.lane;
+                bool found_segment = false;
+
+                for (const auto &step : h.steps) {
+                    if (t <= step.delay_ms) {
+                        float duration = (float)(step.delay_ms - prev_t);
+                        if (duration > 0) {
+                            float ratio = (float)(t - prev_t) / duration;
+                            hold_lane_at_t =
+                                prev_l + ratio * (step.lane - prev_l);
+                        } else {
+                            hold_lane_at_t = step.lane;
+                        }
+                        found_segment = true;
+                        break;
+                    }
+                    prev_t = step.delay_ms;
+                    prev_l = step.lane;
+                }
+
+                if (!found_segment) {
+                    float duration = (float)(h.end.delay_ms - prev_t);
+                    if (duration > 0) {
+                        float ratio = (float)(t - prev_t) / duration;
+                        hold_lane_at_t = prev_l + ratio * (h.end.lane - prev_l);
+                    } else {
+                        hold_lane_at_t = h.end.lane;
+                    }
+                }
+
+                if (std::abs(n.lane - hold_lane_at_t) <= kLaneCoverThreshold) {
+                    is_covered = true;
+                    break;
+                }
+            }
         }
-        NoteTouch &n = notes[i];
-        if (n.flick != MMW::FlickType::None || !n.friction) {
+
+        if (!is_covered) {
+            filtered_notes.push_back(n);
+        }
+    }
+    notes = std::move(filtered_notes);
+
+    std::unordered_set<int> used_note_indices;
+
+    for (int i = 0; i < notes.size(); ++i) {
+        if (used_note_indices.find(i) != used_note_indices.end()) {
             continue;
         }
 
-        used_note_ids.insert(i);
-        HoldTouch ht;
-        NoteTouch *start = &n;
-        for (int j = i - 1; j >= 0; --j) {
-            if (used_note_ids.find(j) != used_note_ids.end()) {
-                continue;
-            }
-            NoteTouch &p = notes[j];
-            int delay_ms = n.delay_ms - p.delay_ms;
-            if (delay_ms > kHoldStepMs) {
-                break;
-            }
-            if (delay_ms == 0 || std::abs(n.lane - p.lane) / delay_ms > kMaxLaneSpeed) {
-                continue;
-            }
-            start = &p;
-            used_note_ids.insert(j);
-            break;
+        NoteTouch &n = notes[i];
+        if (n.flick != MMW::FlickType::None) {
+            ret.notes.push_back(n);
+            used_note_indices.insert(i);
+            continue;
         }
-        ht.start = *start;
+
+        HoldTouch ht;
+        ht.start = n;
+        used_note_indices.insert(i);
 
         NoteTouch *prev = &n;
+        bool chain_found = false;
+
         for (int j = i + 1; j < notes.size(); ++j) {
+            if (used_note_indices.count(j)) {
+                continue;
+            }
+
             NoteTouch &curr = notes[j];
             if (curr.friction) {
                 int delay_ms = curr.delay_ms - prev->delay_ms;
                 if (delay_ms > kHoldStepMs) {
                     break;
                 }
-                if (delay_ms == 0 || std::abs(curr.lane - prev->lane) / delay_ms >
-                    kMaxLaneSpeed) {
-                    continue;
-                }
-                if (prev->delay_ms != start->delay_ms) {
-                    ht.steps.push_back({prev->delay_ms, prev->lane});
-                }
-                prev = &curr;
-                used_note_ids.insert(j);
-                if (curr.flick != MMW::FlickType::None) {
-                    break;
+
+                if (delay_ms > 0 &&
+                    std::abs(curr.lane - prev->lane) / delay_ms <=
+                        kMaxLaneSpeed) {
+                    if (prev->delay_ms != ht.start.delay_ms) {
+                        ht.steps.push_back({prev->delay_ms, prev->lane});
+                    }
+                    prev = &curr;
+                    used_note_indices.insert(j);
+                    chain_found = true;
+
+                    if (curr.flick != MMW::FlickType::None) {
+                        break;
+                    }
                 }
             }
         }
-        ht.end = *prev;
 
-        if (start == prev) {
-            ret.notes.push_back(*start);
-        } else {
+        if (chain_found) {
+            ht.steps.push_back({prev->delay_ms, prev->lane});
+            ht.end = *prev;
+            ht.end.delay_ms += 50;
             ret.holds.push_back(std::move(ht));
-        }
-    }
-
-    for (int i = 0; i < notes.size(); ++i) {
-        if (used_note_ids.find(i) == used_note_ids.end()) {
-            ret.notes.push_back(notes[i]);
+        } else {
+            ret.notes.push_back(n);
         }
     }
 
