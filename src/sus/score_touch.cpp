@@ -222,11 +222,18 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
                 }
 
                 if (delay_ms > 0 &&
-                    std::abs(curr.lane - prev->lane) / delay_ms <=
+                    std::abs(curr.lane - prev->lane) / (float)delay_ms <=
                         kMaxLaneSpeed) {
-                    if (prev->delay_ms != ht.start.delay_ms) {
-                        ht.steps.push_back({prev->delay_ms, prev->lane});
+                    for (int t = 10; t < delay_ms; t += 10) {
+                        float ratio = t / (float)delay_ms;
+                        float interpolated_lane =
+                            lerp(prev->lane, curr.lane, ratio);
+                        ht.steps.push_back(
+                            {prev->delay_ms + t, interpolated_lane});
                     }
+
+                    ht.steps.push_back({curr.delay_ms, curr.lane});
+
                     prev = &curr;
                     used_note_indices.insert(j);
                     chain_found = true;
@@ -239,7 +246,6 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
         }
 
         if (chain_found) {
-            ht.steps.push_back({prev->delay_ms, prev->lane});
             ht.end = *prev;
             ht.end.delay_ms += 50;
             ret.holds.push_back(std::move(ht));
