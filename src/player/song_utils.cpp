@@ -97,6 +97,8 @@ std::optional<SongDifficulty> FindSoloDifficulty(const cv::Mat& img) {
             return static_cast<SongDifficulty>(j);
         }
     }
+    spdlog::info("Cannot determine song difficulty by color {}, {}, {}",
+                 color[0], color[1], color[2]);
     return std::nullopt;
 }
 

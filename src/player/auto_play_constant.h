@@ -65,7 +65,7 @@ inline const std::array<cv::Vec3b, static_cast<int>(SongDifficulty::Count)> kDif
 	cv::Vec3b{  0, 204, 255}, // Hard
 	cv::Vec3b{119,  68, 255}, // Expert
 	cv::Vec3b{255,  51, 204}, // Master
-	cv::Vec3b{247, 103, 235}  // Append
+	cv::Vec3b{247, 130, 235}  // Append
 };
 
 inline const std::array<QString, static_cast<int>(SongDifficulty::Count)> kDifficultyStrs = {

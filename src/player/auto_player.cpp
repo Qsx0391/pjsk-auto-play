@@ -233,8 +233,6 @@ void AutoPlayer::MainLoop() {
                             auto diff_opt = FindSoloDifficulty(frame_.img);
                             if (!diff_opt.has_value()) {
                                 --count; // try again later
-                                spdlog::info(
-                                    "Cannot determine song difficulty");
                             } else {
                                 auto song_name_img = GetSongNameImg(
                                     frame_.img, cur->GetArea("song_name"));
