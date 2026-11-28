@@ -474,8 +474,9 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         cv::Mat track_img = finder.GetTrackImg(frame_.img);
 
         int start_time_ms = -1;
-        int max_delay_ms =
-            std::max(0, -pc_.sus_hit_delay_ms) + pc_.check_loop_delay_ms;
+        // 提前足够量探测首个 note，避免 SetBaseTime/Start 时已经晚于首个键
+        int max_delay_ms = std::max(0, -pc_.sus_hit_delay_ms) +
+                           pc_.check_loop_delay_ms * 6;
         while (true) {
             if (!run_flag_.load(std::memory_order_acquire)) {
                 return;
