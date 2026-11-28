@@ -22,6 +22,7 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 #include "player/display_manager.h"
+#include "screen/scene_editor.h"
 
 namespace {
 
@@ -269,6 +270,15 @@ void MainWindow::SetupUi() {
                      "最大难度：", multi_max_diff_combo_);
     left_layout->addWidget(multi_group);
 
+    // ---- 场景识别 ----
+    auto events_group = new QGroupBox("场景识别");
+    auto events_layout = new QHBoxLayout(events_group);
+    events_edit_button_ = new QPushButton("场景编辑", this);
+    events_reload_button_ = new QPushButton("重新加载场景", this);
+    events_layout->addWidget(events_edit_button_);
+    events_layout->addWidget(events_reload_button_);
+    left_layout->addWidget(events_group);
+
     // ---- 自动阅读 ----
     auto story_group = new QGroupBox("自动阅读");
     auto story_layout = new QHBoxLayout(story_group);
@@ -397,6 +407,11 @@ void MainWindow::CreateConnections() {
     connect(sus_matches_combo_,
             QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &MainWindow::OnSusMatchSongChanged);
+
+    connect(events_reload_button_, &QPushButton::clicked, this,
+            &MainWindow::OnEventsReloadClicked);
+    connect(events_edit_button_, &QPushButton::clicked, this,
+            &MainWindow::OnSceneEditorClicked);
 }
 
 void MainWindow::OnMumuPathButtonClicked() {
@@ -529,12 +544,16 @@ void MainWindow::InitStoryReader() {
 void MainWindow::UpdateUiOnStarted() {
     start_button_->setEnabled(false);
     stop_button_->setEnabled(true);
+    events_reload_button_->setEnabled(false);
+    events_edit_button_->setEnabled(false);
     status_label_->setText("运行中...");
 }
 
 void MainWindow::UpdateUiOnStopped() {
     start_button_->setEnabled(true);
     stop_button_->setEnabled(false);
+    events_reload_button_->setEnabled(true);
+    events_edit_button_->setEnabled(true);
     status_label_->setText("就绪");
 }
 
@@ -645,6 +664,23 @@ void MainWindow::OnSusMatchSongChanged(int index) {
     }
 
     sus_match_diff_combo_->blockSignals(false);
+}
+
+void MainWindow::OnEventsReloadClicked() {
+    try {
+        Events::Reload();
+        status_label_->setText("场景识别已重新加载");
+        spdlog::info("场景识别配置已重新加载");
+    } catch (const std::exception& e) {
+        QMessageBox::critical(
+            this, "错误", QString("场景重载失败: %1").arg(e.what()));
+    }
+}
+
+void MainWindow::OnSceneEditorClicked() {
+    InitMumuClient();
+    SceneEditorDialog dlg(mumu_client_.get(), this);
+    dlg.exec();
 }
 
 } // namespace psh

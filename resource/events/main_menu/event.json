@@ -1,4 +1,5 @@
 {
+  "check": {"x": 25, "y": 25, "width": 35, "height": 35},
   "buttons": {
     "live": [1190, 653],
     "bonus": [1148, 41],

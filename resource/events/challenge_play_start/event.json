@@ -1,4 +1,5 @@
 {
+  "check": {"x": 583, "y": 627, "width": 50, "height": 50},
   "buttons": {
     "confirm": [1011, 549]
   },

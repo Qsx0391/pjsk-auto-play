@@ -1,4 +1,5 @@
 {
+  "check": {"x": 860, "y": 520, "width": 50, "height": 50},
   "buttons": {
     "random": [904, 537],
     "choose": [1071, 543]

@@ -3,7 +3,6 @@ project(pjsk-auto-play LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
@@ -33,7 +32,8 @@ set(HEADERS
         "src/player/note_time_estimator.h"
         "src/player/song_utils.h"
         
-        "src/screen/events.h" 
+        "src/screen/events.h"
+        "src/screen/scene_editor.h"
         "src/screen/i_screen.h"
         
         "src/story/story_auto_reader.h"
@@ -67,7 +67,8 @@ set(SOURCES
         "src/player/note_time_estimator.cpp"
         "src/player/song_utils.cpp"
         
-        "src/screen/events.cpp" 
+        "src/screen/events.cpp"
+        "src/screen/scene_editor.cpp"
         "src/screen/i_screen.cpp"
 
         "src/story/story_auto_reader.cpp"
@@ -83,16 +84,19 @@ set(SOURCES
 
         "src/main.cpp"
 )
-set(QRC_FILES
-        "resource/events.qrc"
-)
-
 add_subdirectory(depends/MikuMikuWorld)
 
 add_executable(${PROJECT_NAME}
         ${HEADERS}
         ${SOURCES}
-        ${QRC_FILES}
+)
+
+set(EVENTS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resource/events")
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${EVENTS_SOURCE_DIR}"
+        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/events"
+        VERBATIM
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -135,6 +139,30 @@ if (WIN32)
         )
     endif ()
 
+    if (MSVC)
+        get_filename_component(_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)      # .../bin/Hostx64/x64
+        get_filename_component(_cl_dir "${_cl_dir}" DIRECTORY)                 # .../bin/Hostx64
+        get_filename_component(_cl_dir "${_cl_dir}" DIRECTORY)                 # .../bin
+        get_filename_component(_msvc_ver_dir "${_cl_dir}" DIRECTORY)           # .../VC/Tools/MSVC/<ver>
+        get_filename_component(_msvc_tools_dir "${_msvc_ver_dir}" DIRECTORY)   # .../VC/Tools/MSVC
+        get_filename_component(_msvc_tools_dir "${_msvc_tools_dir}" DIRECTORY) # .../VC/Tools
+        get_filename_component(_vc_dir "${_msvc_tools_dir}" DIRECTORY)         # .../VC
+        get_filename_component(_msvc_ver "${_msvc_ver_dir}" NAME)
+
+        file(GLOB _msvc_crt_dirs "${_vc_dir}/Redist/MSVC/${_msvc_ver}/x64/Microsoft.VC*.CRT")
+        if (_msvc_crt_dirs)
+            list(GET _msvc_crt_dirs 0 _msvc_crt_dir)
+            file(GLOB _msvc_crt_dlls "${_msvc_crt_dir}/*.dll")
+            foreach (_crt_dll ${_msvc_crt_dlls})
+                add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${_crt_dll}"
+                        "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+                )
+            endforeach ()
+        endif ()
+    endif ()
+
     get_filename_component(OPENCV_ROOT_DIR ${OpenCV_DIR} DIRECTORY)
     get_filename_component(OPENCV_ROOT_DIR ${OPENCV_ROOT_DIR} DIRECTORY)
     set(OPENCV_BIN_DIR "${OPENCV_ROOT_DIR}/bin")
@@ -162,13 +190,27 @@ if (WIN32)
 endif ()
 
 install(TARGETS ${PROJECT_NAME}
-        RUNTIME DESTINATION bin
+        RUNTIME DESTINATION .
 )
+install(DIRECTORY "${EVENTS_SOURCE_DIR}" DESTINATION .)
 
-include(InstallRequiredSystemLibraries)
 if (WIN32)
-    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
-    install(PROGRAMS $<TARGET_FILE:${PROJECT_NAME}> DESTINATION bin)
+    install(CODE "
+        set(_staging \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
+
+        # 顶层运行期 DLL（含 app-local 的 MSVC 运行库，不含子目录里的 Qt 插件）
+        file(GLOB _runtime_dlls \"${CMAKE_BINARY_DIR}/*.dll\")
+        if(_runtime_dlls)
+            file(COPY \${_runtime_dlls} DESTINATION \"\${_staging}/\")
+        endif()
+
+        # Qt 插件目录 + tesseract 语言包（保留子目录结构）
+        foreach(_dir generic iconengines imageformats networkinformation platforms styles tls tessdata)
+            if(EXISTS \"${CMAKE_BINARY_DIR}/\${_dir}\")
+                file(COPY \"${CMAKE_BINARY_DIR}/\${_dir}\" DESTINATION \"\${_staging}/\")
+            endif()
+        endforeach()
+    ")
 endif ()
 
 set_target_properties(${PROJECT_NAME} PROPERTIES COMPILE_FLAGS "/EHsc")

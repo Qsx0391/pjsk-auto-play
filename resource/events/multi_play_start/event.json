@@ -1,4 +1,5 @@
 {
+  "check": {"x": 935, "y": 630, "width": 50, "height": 50},
   "buttons": {
     "easy": [866, 468],
     "normal": [947, 474],

@@ -53,6 +53,8 @@ private slots:
     void OnStoryStopButtonClicked();
     void OnSusLoadByNameClicked();
     void OnSusMatchSongChanged(int index);
+    void OnEventsReloadClicked();
+    void OnSceneEditorClicked();
 
 private:
     inline static const QString kDefaultMumuPath = "";
@@ -87,6 +89,8 @@ private:
     QCheckBox *sus_mode_checkbox_;
     QPushButton *start_button_;
     QPushButton *stop_button_;
+    QPushButton *events_reload_button_;
+    QPushButton *events_edit_button_;
 
     // Log display controls
     QPlainTextEdit *log_display_;

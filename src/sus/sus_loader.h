@@ -69,22 +69,26 @@ private:
     // clang-format off
     inline static const QString kSekaiViewerDb  = QStringLiteral("https://sekai-world.github.io/sekai-master-db-diff");
     inline static const QString kSekaiAssets    = QStringLiteral("https://storage.sekai.best/sekai-jp-assets");
-    inline static const QString kCacheDir       = QStringLiteral("cache");
-    inline static const QString kSongsCacheFile = QStringLiteral("cache/songs_cache.json");
+    inline static const QString kDefaultSongsCache = QStringLiteral("cache/songs_cache.json");
+    inline static const QString kDefaultChartsDir  = QStringLiteral("charts");
     // clang-format on
 
     void GetSongs(bool force_refresh = false);
     bool LoadSongsCache();
     void SaveSongsCache();
+
+    // 数据目录：若设置了 PJSH_CHARTS_DIR 环境变量，则 songs_cache.json 与谱面文件
+    // 都保存在该目录；否则回退到默认的相对路径 cache/ 与 charts/。
+    static QString SongsCacheFilePath();
+    static QString ChartsDir();
     std::vector<SongInfo> FetchSongsFromRemote();
     QString GetChartData(int song_id, const QString& difficulty);
     QString SaveChartToFile(
         const QString& song_title, const QString& difficulty,
-        const QString& chart_data,
-        const QString& output_dir = QStringLiteral("charts"));
+        const QString& chart_data, const QString& output_dir);
     QString CheckChartFileExists(
         const QString& song_title, const QString& difficulty,
-        const QString& output_dir = QStringLiteral("charts"));
+        const QString& output_dir);
 
     QString NormalizeText(const QString& text) const;
     double CalculateSimilarity(const QString& query, const QString& target,

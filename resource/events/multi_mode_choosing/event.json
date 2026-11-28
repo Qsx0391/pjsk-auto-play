@@ -1,4 +1,5 @@
 {
+  "check": {"x": 660, "y": 390, "width": 50, "height": 50},
   "buttons": {
     "free": [928, 250],
     "veteran": [908, 441]

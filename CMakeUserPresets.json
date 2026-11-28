@@ -40,7 +40,11 @@
     {
       "hidden": true,
       "name": "Qt-Default",
-      "inherits": "qt6.10.1"
+      "inherits": "qt6.10.1",
+      "environment": {
+        "VSLANG": "1033",
+        "LANG": "en_US.UTF-8"
+      }
     },
     {
       "hidden": true,

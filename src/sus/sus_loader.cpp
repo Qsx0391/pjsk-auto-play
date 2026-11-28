@@ -128,8 +128,24 @@ void SusLoader::GetSongs(bool force_refresh) {
     }
 }
 
+QString SusLoader::SongsCacheFilePath() {
+    const QString env = qEnvironmentVariable("PJSH_CHARTS_DIR");
+    if (!env.isEmpty()) {
+        return QDir(env).filePath(QStringLiteral("songs_cache.json"));
+    }
+    return kDefaultSongsCache;
+}
+
+QString SusLoader::ChartsDir() {
+    const QString env = qEnvironmentVariable("PJSH_CHARTS_DIR");
+    if (!env.isEmpty()) {
+        return env;
+    }
+    return kDefaultChartsDir;
+}
+
 bool SusLoader::LoadSongsCache() {
-    QFile file(kSongsCacheFile);
+    QFile file(SongsCacheFilePath());
     if (!file.exists()) {
         return false;
     }
@@ -175,8 +191,9 @@ bool SusLoader::LoadSongsCache() {
 }
 
 void SusLoader::SaveSongsCache() {
-    QDir().mkpath(kCacheDir);
-    QFile file(kSongsCacheFile);
+    const QString file_path = SongsCacheFilePath();
+    QDir().mkpath(QFileInfo(file_path).path());
+    QFile file(file_path);
     if (!file.open(QIODevice::WriteOnly)) {
         return;
     }
@@ -430,7 +447,7 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
     // 若不强制下载，则先看文件是否已存在
     if (!force_download) {
         const QString existing =
-            CheckChartFileExists(selected.title, difficulty);
+            CheckChartFileExists(selected.title, difficulty, ChartsDir());
         if (!existing.isEmpty()) {
             MikuMikuWorld::SusParser parser;
             auto sus = parser.parse(existing.toStdString());
@@ -456,7 +473,8 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
         return nullptr;
     }
 
-    const QString path = SaveChartToFile(selected.title, difficulty, chart);
+    const QString path = SaveChartToFile(selected.title, difficulty, chart,
+                                         ChartsDir());
     if (path.isEmpty()) {
         spdlog::error("SusLoader: failed to save chart file");
         return nullptr;
