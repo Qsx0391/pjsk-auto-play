@@ -1,6 +1,6 @@
 #include "player/auto_player.h"
 
-#include <deque>
+#include <algorithm>
 
 #include <spdlog/spdlog.h>
 
@@ -114,18 +114,13 @@ void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
 }
 
 void AutoPlayer::UpdateFrame() {
-    prev_frame_ = frame_;
     frame_ = screen_.GetFrame();
 }
 
-void AutoPlayer::ExecuteTouch(TouchExecutor& executor,
-                              std::deque<NoteSample>& s) const {
-    const auto& front = s.front();
-    if (front.touched) {
-        return;
-    }
-    const auto& note = front.note;
-    int64_t real_hit_time = note.hit_time_ms + pc_.cv_hit_delay_ms;
+void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note) const {
+    const auto earliest = GetCurrentTimeMs() - (note.IsHoldEnd() ? kHoldDelayMs : 0);
+    const auto real_hit_time = std::max(note.hit_time_ms + pc_.cv_hit_delay_ms,
+                                        earliest);
     if (note.IsHoldEnd() && note.is_slide) {
         TouchTaskStream task_stream;
         task_stream.AddTask(real_hit_time + kHoldDelayMs, TouchAction::Down,
@@ -145,13 +140,6 @@ void AutoPlayer::ExecuteTouch(TouchExecutor& executor,
     } else {
         executor.TouchTap(real_hit_time, note.hit_pos, kTapDurationMs);
     }
-}
-
-int AutoPlayer::CalcMinSampleCount(NoteTimeEstimator& estimator,
-                                   double factor) const {
-    int low = estimator.EstimateHitTime(tc_.check_lower_y);
-    int high = estimator.EstimateHitTime(tc_.check_upper_y);
-    return factor * (high - low) / pc_.check_loop_delay_ms;
 }
 
 void AutoPlayer::MainLoop() {
@@ -361,8 +349,7 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
         StopChecker stop_checker(event.GetPoint("hp"));
         StartHoldTouch(executor, finder.GetHitLine());
 
-        std::vector<std::deque<NoteSample>> samples(4);
-        int min_sample_count = CalcMinSampleCount(estimator, 0.3);
+        NoteTracker tracker(tc_.entry_lower_y);
 
         int64_t check_time_ms = GetCurrentTimeMs();
         while (run_flag_.load(std::memory_order_acquire)) {
@@ -370,60 +357,19 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
             if (cur_time_ms >= check_time_ms) {
                 UpdateFrame();
 
-                if (!prev_frame_.img.empty() &&
-                    cv::norm(prev_frame_.img, frame_.img, cv::NORM_L2) == 0) {
-                    spdlog::debug("Frame is the same as previous, skipping");
-                    continue;
-                }
-
                 if (!stop_checker.Check(frame_)) {
                     return;
                 }
 
                 auto found = finder.FindAllNotes(frame_);
-                for (auto& each : found) {
-                    auto& pre = samples[static_cast<int>(each.first)];
-                    auto& cur = each.second;
-                    std::vector<int8_t> matched(cur.size(), 0);
-
-                    for (int i = 0; i < pre.size();) {
-                        bool found = false;
-                        for (int j = 0; j < cur.size(); ++j) {
-                            if (!matched[j] &&
-                                std::abs(pre[i].note.hit_time_ms -
-                                         cur[j].hit_time_ms) < kMinNoteDT &&
-                                std::abs(pre[i].note.hit_pos.x -
-                                         cur[j].hit_pos.x) < kMinNoteDX) {
-                                pre[i].AddSample(cur[j]);
-                                matched[j] = true;
-                                found = true;
-                                break;
-                            }
-                        }
-                        if (!found && i == 0) {
-                            if (pre[i].count > min_sample_count) {
-                                ExecuteTouch(executor, pre);
-                            } else {
-                                spdlog::info("Note has too few samples: {}",
-                                             pre[i].count);
-                            }
-                            pre.pop_front();
-                        } else {
-                            ++i;
-                        }
-                    }
-
-                    for (int i = 0; i < cur.size(); ++i) {
-                        if (!matched[i]) {
-                            pre.emplace_back(cur[i]);
-                        }
-                    }
+                for (const auto& note : tracker.Update(frame_.capture_time_ms, found,
+                                                       pc_.cv_hit_delay_ms,
+                                                       pc_.check_loop_delay_ms)) {
+                    ExecuteTouch(executor, note);
                 }
-
-                check_time_ms +=
-                    DisplayManager::UpdateDisplay(frame_.img, touch_, found)
-                        ? kDisplayDelayMs
-                        : pc_.check_loop_delay_ms;
+                check_time_ms = cur_time_ms +
+                    (DisplayManager::UpdateDisplay(frame_.img, touch_, found)
+                         ? kDisplayDelayMs : pc_.check_loop_delay_ms);
             }
 
             cur_time_ms = GetCurrentTimeMs();

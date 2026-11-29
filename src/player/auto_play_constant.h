@@ -22,7 +22,7 @@ enum class SongStatus { kUnplayed, kClear, kFullCombo, kAllPerfect, Count };
 enum class SongDifficulty { kEasy, kNormal, kHard, kExpert, kMaster, kAppend, Count };
 
 // clang-format off
-constexpr int kTapColorDelta  = 3;
+constexpr int kTapColorDelta  = 6;
 constexpr int kHoldColorDelta = 20;
 
 constexpr int kSlideMoveDY		   = -200;
@@ -32,11 +32,6 @@ constexpr int kSlideDelayMs		   = -20;
 constexpr int kHoldEndSlideDelayMs = -40;
 constexpr int kTapDurationMs	   = 20;
 constexpr int kHoldDelayMs		   = -60;
-
-constexpr int kMinSampleCount = 5;
-constexpr int kMinNoteDT      = 20;
-constexpr int kMinNoteDX      = 50;
-constexpr int kMinNoteDW      = 50;
 
 constexpr int64_t kMinLoopWaitTimeMs = 1;
 constexpr int64_t kMainLoopDelayMs   = 200;

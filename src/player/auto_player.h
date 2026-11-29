@@ -28,10 +28,10 @@ namespace psh {
 // clang-format off
 struct PlayConfig {
     int hold_cnt             = 6;
-    int check_loop_delay_ms  = 50;
+    int check_loop_delay_ms  = kDisplayDelayMs;
     int cv_hit_delay_ms      = -40;
     int sus_hit_delay_ms     = -30;
-    SpeedFactor speed_factor = SpeedFactor::kSpeed10x;
+    SpeedFactor speed_factor = SpeedFactor::kSpeed11x;
     SongDifficulty max_diff  = SongDifficulty::kHard;
     bool sus_mode            = false;
     bool auto_select         = false;
@@ -67,18 +67,15 @@ private:
     void SusPlayLoop(const MikuMikuWorld::SUS &sus, const Event &event);
 
     void StartHoldTouch(TouchExecutor &executor, HrLine hit_line) const;
-    void ExecuteTouch(TouchExecutor &executor, std::deque<NoteSample> &s) const;
+    void ExecuteTouch(TouchExecutor &executor, const Note &note) const;
 
     void UpdateFrame();
-
-    int CalcMinSampleCount(NoteTimeEstimator &estimator, double factor) const;
 
     std::thread play_worker_;
     std::atomic_bool run_flag_{false};
     std::atomic<PlayMode> play_mode_{PlayMode::kOnce};
 
     Frame frame_;
-    Frame prev_frame_;
 
     IScreen &screen_;
     TouchController &touch_;

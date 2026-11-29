@@ -45,23 +45,39 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
 
         std::vector<Note> notes;
         cv::Mat mask = CreateMask(check_img, color, kTapColorDelta);
+        // A compressed frame can split a note's horizontal highlight.
+        static const cv::Mat horizontal_kernel =
+            cv::getStructuringElement(cv::MORPH_RECT, {5, 1});
+        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, horizontal_kernel);
         cv::findContours(mask, note_contours_, cv::RETR_EXTERNAL,
                          cv::CHAIN_APPROX_SIMPLE);
         for (const auto &contour : note_contours_) {
             cv::Rect box = cv::boundingRect(contour) + check_area_.tl();
-            cv::Point pos = CenterOf(box);
-            if (box.width >= kMinNoteWidth) {
-                // clang-format off
-                Note note;
-                note.color       = color_enum;
-                note.box         = box;
-                note.hit_pos     = hit_line_.PosOf(TrackLineOf(pos.y), pos);
-                note.hit_time_ms = estimator_.EstimateHitTime(pos.y) + frame.capture_time_ms;
-                note.hold        = FindHoldType(frame, color_enum, box);
-                note.is_slide    = color_enum == NoteColor::Red || color_enum == NoteColor::Yellow;
-                // clang-format on
-                notes.push_back(note);
+            if (box.y == check_area_.y || box.br().y == check_area_.br().y) {
+                continue;
             }
+            cv::Point pos = CenterOf(box);
+            const auto line = TrackLineOf(pos.y);
+            const int projected_width = box.width * hit_line_.length / line.length;
+            if (projected_width < kMinNoteWidth || box.height < 2) {
+                continue;
+            }
+            if (box.width < 2 * box.height &&
+                (color_enum != NoteColor::Yellow || box.width < box.height ||
+                 cv::contourArea(contour) < 0.55 * box.area())) {
+                continue;
+            }
+            // clang-format off
+            Note note;
+            note.color       = color_enum;
+            note.box         = box;
+            note.hit_pos     = hit_line_.PosOf(line, pos);
+            note.hit_time_ms = estimator_.EstimateHitTime(pos.y) + frame.capture_time_ms;
+            note.hit_width   = projected_width;
+            note.hold        = FindHoldType(frame, color_enum, box);
+            note.is_slide    = color_enum == NoteColor::Red || color_enum == NoteColor::Yellow;
+            // clang-format on
+            notes.push_back(note);
         }
         ret.emplace_back(color_enum, std::move(notes));
     }

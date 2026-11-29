@@ -21,8 +21,9 @@ struct TrackConfig {
     int lower_len     = 1260;
     int height        = 720; 
     int hit_line_y    = 567;
-    int check_upper_y = 0;
+    int check_upper_y = 80;
     int check_lower_y = 270;
+    int entry_lower_y = 150;
     int dx            = 10;
     int dy            = 0;
 };
@@ -35,6 +36,7 @@ struct Note {
     cv::Rect box;
     cv::Point hit_pos;
     int64_t hit_time_ms;
+    int hit_width;
 
     bool IsHold() const { return hold != HoldType::None; }
     bool IsHoldBegin() const { return hold == HoldType::HoldBegin; }
@@ -43,7 +45,7 @@ struct Note {
 
 class NoteFinder {
 public:
-    static constexpr int kMinNoteWidth = 5;
+    static constexpr int kMinNoteWidth = 45;
     static constexpr int kHoldCheckDY = 6;
 
     NoteFinder(NoteTimeEstimator& estimator, const TrackConfig& track_config);

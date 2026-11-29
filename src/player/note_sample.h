@@ -9,12 +9,25 @@
 
 namespace psh {
 
-struct NoteSample {
-    Note note;
-    int count = 1;
-    bool touched = false;
-    NoteSample(const Note &note) : note(note) {}
-    void AddSample(const Note &sample);
+class NoteTracker {
+public:
+    explicit NoteTracker(int entry_lower_y) : entry_lower_y_(entry_lower_y) {}
+
+    std::vector<Note> Update(
+        int64_t frame_time_ms,
+        const std::vector<std::pair<NoteColor, std::vector<Note>>>& observations,
+        int hit_delay_ms, int poll_interval_ms);
+
+private:
+    struct Track {
+        Note note;
+        int64_t last_seen_ms;
+        int count = 1;
+        bool submitted = false;
+    };
+
+    int entry_lower_y_;
+    std::vector<Track> tracks_;
 };
 
 } // namespace psh

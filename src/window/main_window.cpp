@@ -152,8 +152,12 @@ void MainWindow::LoadSettings() {
     img_show_checkbox_->setChecked(false);
     sus_mode_checkbox_->setChecked(
         settings.value("play/sus_mode", pc.sus_mode).toBool());
-    speed_factor_combo_->setCurrentText(
-        settings.value("play/speed_factor", "10.00").toString());
+    const int saved_speed_index = speed_factor_combo_->findText(
+        settings.value("play/speed_factor").toString());
+    speed_factor_combo_->setCurrentIndex(
+        saved_speed_index >= 0
+            ? saved_speed_index
+            : speed_factor_combo_->findData(static_cast<int>(pc.speed_factor)));
     play_mode_combo_->setCurrentIndex(settings.value("play/mode", 0).toInt());
 
     multi_mode_combo_->setCurrentIndex(settings.value("multi/mode", 0).toInt());
@@ -232,7 +236,9 @@ void MainWindow::SetupUi() {
     config_layout->addRow("检查频率(Hz)：", sample_freq_spin_);
 
     speed_factor_combo_ = new QComboBox(this);
-    speed_factor_combo_->addItems({"6.00", "8.00", "9.00", "10.00", "11.00"});
+    speed_factor_combo_->addItem("10.00", static_cast<int>(SpeedFactor::kSpeed10x));
+    speed_factor_combo_->addItem("11.00", static_cast<int>(SpeedFactor::kSpeed11x));
+    speed_factor_combo_->addItem("12.00", static_cast<int>(SpeedFactor::kSpeed12x));
     config_layout->addRow("流速：", speed_factor_combo_);
 
     play_mode_combo_ = new QComboBox(this);
@@ -457,19 +463,7 @@ PlayConfig MainWindow::GetPlayConfig() const {
 }
 
 SpeedFactor MainWindow::GetCurrentSpeedFactor() const {
-    QString speed_text = speed_factor_combo_->currentText();
-    if (speed_text == "6.00") {
-        return SpeedFactor::kSpeed6x;
-    } else if (speed_text == "8.00") {
-        return SpeedFactor::kSpeed8x;
-    } else if (speed_text == "9.00") {
-        return SpeedFactor::kSpeed9x;
-    } else if (speed_text == "10.00") {
-        return SpeedFactor::kSpeed10x;
-    } else if (speed_text == "11.00") {
-        return SpeedFactor::kSpeed11x;
-    }
-    return SpeedFactor::kSpeed10x;
+    return static_cast<SpeedFactor>(speed_factor_combo_->currentData().toInt());
 }
 
 PlayMode MainWindow::GetCurrentPlayMode() const {
