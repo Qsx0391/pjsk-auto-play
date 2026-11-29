@@ -11,6 +11,18 @@
 
 namespace psh {
 
+namespace hit_delay {
+inline const cv::Vec3b kFastColorBgr{255, 170, 85};
+inline const cv::Vec3b kLateColorBgr{136, 85, 255};
+
+inline constexpr int kClearFramesToRearm = 2;
+inline constexpr int kRequiredJudgments = 3;
+inline constexpr int kJudgmentTimeoutMs = 3000;
+inline constexpr int kCorrectionStepMs = 3;
+inline constexpr int kMaxCorrectionMs = 60;
+inline constexpr int kSusSampleIntervalMs = 16;
+} // namespace hit_delay
+
 enum class NoteColor { Blue, Green, Red, Yellow, Count };
 
 enum class HoldColor { Green, Yellow, Count };

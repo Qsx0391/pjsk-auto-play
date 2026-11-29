@@ -152,6 +152,11 @@ void MainWindow::LoadSettings() {
     img_show_checkbox_->setChecked(false);
     sus_mode_checkbox_->setChecked(
         settings.value("play/sus_mode", pc.sus_mode).toBool());
+    const bool legacy_auto_hit_delay =
+        settings.value("play/auto_cv_hit_delay", pc.auto_hit_delay).toBool() ||
+        settings.value("play/auto_sus_hit_delay", pc.auto_hit_delay).toBool();
+    auto_hit_delay_checkbox_->setChecked(
+        settings.value("play/auto_hit_delay", legacy_auto_hit_delay).toBool());
     const int saved_speed_index = speed_factor_combo_->findText(
         settings.value("play/speed_factor").toString());
     speed_factor_combo_->setCurrentIndex(
@@ -176,6 +181,7 @@ void MainWindow::SaveSettings() {
     settings.setValue("play/sample_freq", sample_freq_spin_->value());
     settings.setValue("play/speed_factor", speed_factor_combo_->currentText());
     settings.setValue("play/sus_mode", sus_mode_checkbox_->isChecked());
+    settings.setValue("play/auto_hit_delay", auto_hit_delay_checkbox_->isChecked());
     settings.setValue("play/mode", play_mode_combo_->currentIndex());
 
     settings.setValue("multi/mode", multi_mode_combo_->currentIndex());
@@ -250,6 +256,8 @@ void MainWindow::SetupUi() {
     img_show_checkbox_ = new QCheckBox("显示画面", this);
     config_checkbox_layout->addWidget(sus_mode_checkbox_);
     config_checkbox_layout->addWidget(img_show_checkbox_);
+    auto_hit_delay_checkbox_ = new QCheckBox("自动调整延迟", this);
+    config_checkbox_layout->addWidget(auto_hit_delay_checkbox_);
     config_checkbox_layout->addStretch();
     config_layout->addRow(config_checkbox_layout);
 
@@ -448,6 +456,7 @@ PlayConfig MainWindow::GetPlayConfig() const {
     pc.sus_hit_delay_ms = sus_hit_delay_spin_->value();
     pc.speed_factor = GetCurrentSpeedFactor();
     pc.sus_mode = sus_mode_checkbox_->isChecked();
+    pc.auto_hit_delay = auto_hit_delay_checkbox_->isChecked();
     pc.auto_select = multi_mode_combo_->currentIndex() == 1;
 
     switch (multi_max_diff_combo_->currentIndex()) {

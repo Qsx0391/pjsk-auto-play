@@ -87,6 +87,7 @@ private:
     QComboBox *play_mode_combo_;
     QCheckBox *img_show_checkbox_;
     QCheckBox *sus_mode_checkbox_;
+    QCheckBox *auto_hit_delay_checkbox_;
     QPushButton *start_button_;
     QPushButton *stop_button_;
     QPushButton *events_reload_button_;

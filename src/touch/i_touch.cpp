@@ -70,6 +70,7 @@ void TouchTaskStream::AddSlide(int64_t execute_time_ms, cv::Point from,
 TouchExecutor::~TouchExecutor() { Shutdown(true); }
 
 void TouchExecutor::SetBaseTime(int64_t base_time_ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
     base_time_ns_ = MsToNs(base_time_ms);
     cv_.notify_one();
 }
@@ -86,7 +87,10 @@ bool TouchExecutor::Start() {
 
 void TouchExecutor::Shutdown(bool force) {
     if (!force) {
-        run_flag_.store(kShutdown, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            run_flag_.store(kShutdown, std::memory_order_release);
+        }
         cv_.notify_one();
         if (touch_thread_.joinable()) {
             touch_thread_.join();
@@ -98,13 +102,15 @@ void TouchExecutor::Shutdown(bool force) {
     for (const int slot : slots_) {
         touch_.TouchUp(slot);
     }
-    while (!touch_tasks_.empty()) {
-        touch_tasks_.pop();
-    }
+    slots_.clear();
+    touch_tasks_ = {};
 }
 
 void TouchExecutor::Stop() {
-    run_flag_.store(kStop, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        run_flag_.store(kStop, std::memory_order_release);
+    }
     cv_.notify_one();
     if (touch_thread_.joinable()) {
         touch_thread_.join();
@@ -196,24 +202,19 @@ void TouchExecutor::ProcessTouchTasksLoop() {
             continue;
         }
 
-        int64_t cur_time_ns = GetCurrentTimeNs();
-        if (GetExecuteTime(*touch_tasks_.top()) > cur_time_ns) {
-            cv_.wait_for(
-                lock, std::chrono::nanoseconds(
-                          GetExecuteTime(*touch_tasks_.top()) - cur_time_ns));
+        const int64_t execute_time_ns = GetExecuteTime(*touch_tasks_.top());
+        const int64_t cur_time_ns = GetCurrentTimeNs();
+        if (execute_time_ns > cur_time_ns) {
+            cv_.wait_for(lock, std::chrono::nanoseconds(execute_time_ns - cur_time_ns));
             continue;
         }
 
-        do {
-            std::shared_ptr<TouchTaskStream> task_stream = touch_tasks_.top();
-            touch_tasks_.pop();
-            ProcessTouch(*task_stream, cur_time_ns);
-            if (task_stream->HasNext()) {
-                touch_tasks_.push(std::move(task_stream));
-            }
-        } while (!touch_tasks_.empty() &&
-                 GetExecuteTime(*touch_tasks_.top()) <=
-                     (cur_time_ns = GetCurrentTimeNs()));
+        auto task_stream = touch_tasks_.top();
+        touch_tasks_.pop();
+        ProcessTouch(*task_stream, cur_time_ns);
+        if (task_stream->HasNext()) {
+            touch_tasks_.push(std::move(task_stream));
+        }
     }
 }
 

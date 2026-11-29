@@ -34,6 +34,7 @@ struct PlayConfig {
     SpeedFactor speed_factor = SpeedFactor::kSpeed11x;
     SongDifficulty max_diff  = SongDifficulty::kHard;
     bool sus_mode            = false;
+    bool auto_hit_delay      = false;
     bool auto_select         = false;
 };
 // clang-format on
@@ -67,7 +68,8 @@ private:
     void SusPlayLoop(const MikuMikuWorld::SUS &sus, const Event &event);
 
     void StartHoldTouch(TouchExecutor &executor, HrLine hit_line) const;
-    void ExecuteTouch(TouchExecutor &executor, const Note &note) const;
+    void ExecuteTouch(TouchExecutor &executor, const Note &note,
+                      int hit_delay_ms) const;
 
     void UpdateFrame();
 

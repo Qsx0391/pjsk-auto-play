@@ -23,6 +23,86 @@ namespace MMW = MikuMikuWorld;
 namespace {
 using namespace psh;
 
+class HitDelayCalibration {
+public:
+    HitDelayCalibration(const char* mode, int base_delay_ms, cv::Point judgment_point)
+        : mode_(mode), base_delay_ms_(base_delay_ms), judgment_point_(judgment_point) {}
+
+    int Update(const Frame& frame) {
+        const Judgment judgment = ReadJudgment(frame.img);
+        if (judgment == Judgment::None) {
+            // Require two clear frames to rearm the same color.
+            if (clear_frames_ < hit_delay::kClearFramesToRearm &&
+                ++clear_frames_ == hit_delay::kClearFramesToRearm) {
+                visible_judgment_ = Judgment::None;
+            }
+        } else {
+            clear_frames_ = 0;
+            if (judgment != visible_judgment_) {
+                visible_judgment_ = judgment;
+                ObserveJudgment(judgment, frame.capture_time_ms);
+            }
+        }
+        return base_delay_ms_ + correction_ms_;
+    }
+
+private:
+    enum class Judgment { None, Fast, Late };
+
+    Judgment ReadJudgment(const cv::Mat& image) const {
+        if (image.type() != CV_8UC3 || judgment_point_.x < 0 ||
+            judgment_point_.y < 0 || judgment_point_.x >= image.cols ||
+            judgment_point_.y >= image.rows) {
+            return Judgment::None;
+        }
+
+        const auto color = image.at<cv::Vec3b>(judgment_point_);
+        if (color == hit_delay::kFastColorBgr) {
+            return Judgment::Fast;
+        }
+        if (color == hit_delay::kLateColorBgr) {
+            return Judgment::Late;
+        }
+        return Judgment::None;
+    }
+
+    void ObserveJudgment(Judgment judgment, int64_t capture_time_ms) {
+        if (judgment != last_judgment_ ||
+            capture_time_ms - last_judgment_time_ms_ >= hit_delay::kJudgmentTimeoutMs) {
+            streak_ = 0;
+        }
+        last_judgment_ = judgment;
+        last_judgment_time_ms_ = capture_time_ms;
+        if (++streak_ < hit_delay::kRequiredJudgments) {
+            return;
+        }
+
+        streak_ = 0;
+        const bool fast = judgment == Judgment::Fast;
+        const int step_ms = fast ? hit_delay::kCorrectionStepMs
+                                 : -hit_delay::kCorrectionStepMs;
+        const int next_correction_ms = std::clamp(
+            correction_ms_ + step_ms,
+            -hit_delay::kMaxCorrectionMs, hit_delay::kMaxCorrectionMs);
+        if (next_correction_ms != correction_ms_) {
+            correction_ms_ = next_correction_ms;
+            spdlog::info("{} hit delay: {} x{}, correction {:+d} ms, delay {} ms",
+                         mode_, fast ? "FAST" : "LATE", hit_delay::kRequiredJudgments,
+                         correction_ms_, base_delay_ms_ + correction_ms_);
+        }
+    }
+
+    const char* mode_;
+    int base_delay_ms_;
+    cv::Point judgment_point_;
+    int correction_ms_ = 0;
+    Judgment visible_judgment_ = Judgment::None;
+    Judgment last_judgment_ = Judgment::None;
+    int64_t last_judgment_time_ms_ = 0;
+    int clear_frames_ = 0;
+    int streak_ = 0;
+};
+
 void FillExecutorByScoreTouch(TouchExecutor& executor,
                               const ScoreTouch& score_touch,
                               const HrLine& hit_line) {
@@ -117,9 +197,10 @@ void AutoPlayer::UpdateFrame() {
     frame_ = screen_.GetFrame();
 }
 
-void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note) const {
+void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
+                              int hit_delay_ms) const {
     const auto earliest = GetCurrentTimeMs() - (note.IsHoldEnd() ? kHoldDelayMs : 0);
-    const auto real_hit_time = std::max(note.hit_time_ms + pc_.cv_hit_delay_ms,
+    const auto real_hit_time = std::max(note.hit_time_ms + hit_delay_ms,
                                         earliest);
     if (note.IsHoldEnd() && note.is_slide) {
         TouchTaskStream task_stream;
@@ -350,6 +431,9 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
         StartHoldTouch(executor, finder.GetHitLine());
 
         NoteTracker tracker(tc_.entry_lower_y);
+        const auto judgment_point = pc_.auto_hit_delay
+            ? event.GetPoint("hit_judgment") : cv::Point{-1, -1};
+        HitDelayCalibration calibration("CV", pc_.cv_hit_delay_ms, judgment_point);
 
         int64_t check_time_ms = GetCurrentTimeMs();
         while (run_flag_.load(std::memory_order_acquire)) {
@@ -361,11 +445,13 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
                     return;
                 }
 
+                const int hit_delay_ms = pc_.auto_hit_delay
+                    ? calibration.Update(frame_) : pc_.cv_hit_delay_ms;
                 auto found = finder.FindAllNotes(frame_);
                 for (const auto& note : tracker.Update(frame_.capture_time_ms, found,
-                                                       pc_.cv_hit_delay_ms,
+                                                       hit_delay_ms,
                                                        pc_.check_loop_delay_ms)) {
-                    ExecuteTouch(executor, note);
+                    ExecuteTouch(executor, note, hit_delay_ms);
                 }
                 check_time_ms = cur_time_ms +
                     (DisplayManager::UpdateDisplay(frame_.img, touch_, found)
@@ -417,7 +503,7 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         UpdateFrame();
         cv::Mat track_img = finder.GetTrackImg(frame_.img);
 
-        int start_time_ms = -1;
+        int64_t start_time_ms = -1;
         // 提前足够量探测首个 note，避免 SetBaseTime/Start 时已经晚于首个键
         int max_delay_ms = std::max(0, -pc_.sus_hit_delay_ms) +
                            pc_.check_loop_delay_ms * 6;
@@ -456,20 +542,34 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
                 std::chrono::milliseconds(pc_.check_loop_delay_ms));
         }
 
-        executor.SetBaseTime(start_time_ms - first_note_ms +
-                             pc_.sus_hit_delay_ms);
+        const int64_t chart_start_time_ms = start_time_ms - first_note_ms;
+        executor.SetBaseTime(chart_start_time_ms + pc_.sus_hit_delay_ms);
         executor.Start();
 
         StopChecker stop_checker(event.GetPoint("hp"));
+        const auto judgment_point = pc_.auto_hit_delay
+            ? event.GetPoint("hit_judgment") : cv::Point{-1, -1};
+        HitDelayCalibration calibration("SUS", pc_.sus_hit_delay_ms, judgment_point);
+        int applied_delay_ms = pc_.sus_hit_delay_ms;
         while (run_flag_.load(std::memory_order_acquire)) {
             UpdateFrame();
             if (!stop_checker.Check(frame_)) {
                 return;
             }
+            if (pc_.auto_hit_delay) {
+                const int delay_ms = calibration.Update(frame_);
+                if (delay_ms != applied_delay_ms) {
+                    executor.SetBaseTime(chart_start_time_ms + delay_ms);
+                    applied_delay_ms = delay_ms;
+                }
+            }
             int64_t wait_ms =
                 DisplayManager::UpdateDisplay(frame_.img, touch_, {})
                     ? kDisplayDelayMs
                     : 200;
+            if (pc_.auto_hit_delay) {
+                wait_ms = std::min<int64_t>(wait_ms, hit_delay::kSusSampleIntervalMs);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
         }
     } catch (const std::exception& e) {
