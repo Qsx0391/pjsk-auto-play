@@ -50,12 +50,14 @@ cv::Mat GetSongNameImg(const cv::Mat& img, const Event::Area& area) {
 
 std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img) {
     std::vector<SongStatus> res;
-    const auto& event = Events::GetEvent("multi_play_start");
+    const auto event = Events::GetEvent(SceneId::MultiPlayStart);
 
-    for (int i = 0; i < static_cast<int>(SongDifficulty::Count); ++i) {
-        auto diff = static_cast<SongDifficulty>(i);
-        QString point_name = QString("%1_status").arg(kDifficultyStrs[i]);
-        cv::Point pos = event.GetPoint(point_name);
+    constexpr std::array<SceneItem, static_cast<int>(SongDifficulty::Count)> status_points = {
+        SceneItem::EasyStatus, SceneItem::NormalStatus, SceneItem::HardStatus,
+        SceneItem::ExpertStatus, SceneItem::MasterStatus, SceneItem::AppendStatus,
+    };
+    for (SceneItem item : status_points) {
+        cv::Point pos = event->GetPoint(item);
         cv::Vec3b color = img.at<cv::Vec3b>(pos);
 
         auto best = std::min_element(
@@ -88,8 +90,8 @@ SongDifficulty SelectMultiDifficulty(const cv::Mat& img,
 }
 
 std::optional<SongDifficulty> FindSoloDifficulty(const cv::Mat& img) {
-    const auto& event = Events::GetEvent("solo_play_start");
-    cv::Point pos = event.GetPoint("difficulty");
+    const auto event = Events::GetEvent(SceneId::SoloPlayStart);
+    cv::Point pos = event->GetPoint(SceneItem::Difficulty);
 
     cv::Vec3b color = img.at<cv::Vec3b>(pos);
     for (int j = 0; j < kDifficultyColors.size(); ++j) {

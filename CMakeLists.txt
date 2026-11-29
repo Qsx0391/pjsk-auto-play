@@ -33,6 +33,7 @@ set(HEADERS
         "src/player/song_utils.h"
         
         "src/screen/events.h"
+        "src/screen/scene_definition.h"
         "src/screen/scene_editor.h"
         "src/screen/i_screen.h"
         
@@ -68,6 +69,7 @@ set(SOURCES
         "src/player/song_utils.cpp"
         
         "src/screen/events.cpp"
+        "src/screen/scene_definition.cpp"
         "src/screen/scene_editor.cpp"
         "src/screen/i_screen.cpp"
 

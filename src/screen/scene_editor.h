@@ -11,7 +11,6 @@
 #include "screen/events.h"
 
 class QComboBox;
-class QLineEdit;
 class QListWidget;
 class QLabel;
 class QPushButton;
@@ -32,10 +31,7 @@ public:
 
     void SetEvent(Event* ev);
     void SetMode(Mode mode);
-    void SetCurrentName(const QString& name);
-
-signals:
-    void changed();
+    void SetCurrentItem(SceneItem item);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -49,7 +45,7 @@ private:
 
     Event* ev_ = nullptr;
     Mode mode_ = Mode::Check;
-    QString current_name_;
+    SceneItem current_item_ = SceneItem::Count;
 
     QImage img_;
     double scale_ = 1.0;
@@ -68,30 +64,24 @@ public:
 
 private:
     SceneCanvas::Mode CurrentMode() const;
-    void LoadScene(const QString& name);
+    void LoadScene(SceneId id);
     void RefreshItems();
-    void AddItem();
     void DeleteItem();
-    void RenameItem();
     void UploadScreenshot();
     void CaptureFrame();
 
     Event working_;
-    QString current_scene_;
     IScreen* screen_ = nullptr;
 
     QComboBox* scene_combo_ = nullptr;
     QComboBox* mode_combo_ = nullptr;
-    QLineEdit* name_edit_ = nullptr;
     QListWidget* items_list_ = nullptr;
     SceneCanvas* canvas_ = nullptr;
     QLabel* status_label_ = nullptr;
     QPushButton* save_button_ = nullptr;
     QPushButton* upload_button_ = nullptr;
     QPushButton* capture_button_ = nullptr;
-    QPushButton* add_button_ = nullptr;
     QPushButton* delete_button_ = nullptr;
-    QPushButton* rename_button_ = nullptr;
 };
 
 } // namespace psh

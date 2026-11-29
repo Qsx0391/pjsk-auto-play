@@ -5,7 +5,6 @@
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -13,6 +12,7 @@
 #include <QPaintEvent>
 #include <QPen>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QVBoxLayout>
 
@@ -57,8 +57,8 @@ void SceneCanvas::SetMode(Mode mode) {
     update();
 }
 
-void SceneCanvas::SetCurrentName(const QString& name) {
-    current_name_ = name;
+void SceneCanvas::SetCurrentItem(SceneItem item) {
+    current_item_ = item;
     area_corners_.clear();
     update();
 }
@@ -127,7 +127,7 @@ void SceneCanvas::paintEvent(QPaintEvent*) {
     for (auto it = ev_->btns.begin(); it != ev_->btns.end(); ++it) {
         QPointF c = toWidget(it.value());
         p.drawEllipse(c, 4, 4);
-        p.drawText(c + QPointF(7, -7), it.key());
+        p.drawText(c + QPointF(7, -7), GetSceneItemName(it.key()));
     }
 
     // 点
@@ -136,7 +136,7 @@ void SceneCanvas::paintEvent(QPaintEvent*) {
         QPointF c = toWidget(it.value());
         p.drawLine(c + QPointF(-4, -4), c + QPointF(4, 4));
         p.drawLine(c + QPointF(-4, 4), c + QPointF(4, -4));
-        p.drawText(c + QPointF(7, -7), it.key());
+        p.drawText(c + QPointF(7, -7), GetSceneItemName(it.key()));
     }
 
     // 矩形
@@ -144,7 +144,7 @@ void SceneCanvas::paintEvent(QPaintEvent*) {
     for (auto it = ev_->rects.begin(); it != ev_->rects.end(); ++it) {
         QRectF r = toWidgetRect(it.value());
         p.drawRect(r);
-        p.drawText(r.topLeft() - QPointF(0, 4), it.key());
+        p.drawText(r.topLeft() - QPointF(0, 4), GetSceneItemName(it.key()));
     }
 
     // 区域（四边形）
@@ -156,7 +156,7 @@ void SceneCanvas::paintEvent(QPaintEvent*) {
         }
         p.drawPolygon(poly);
         if (!poly.isEmpty()) {
-            p.drawText(poly.first() - QPointF(0, 4), it.key());
+            p.drawText(poly.first() - QPointF(0, 4), GetSceneItemName(it.key()));
         }
     }
 
@@ -195,7 +195,7 @@ void SceneCanvas::mousePressEvent(QMouseEvent* e) {
         drag_current_ = ip;
         update();
     } else if (mode_ == Mode::Area) {
-        if (!current_name_.isEmpty() && area_corners_.size() < 4) {
+        if (current_item_ != SceneItem::Count && area_corners_.size() < 4) {
             area_corners_.push_back(ip);
             if (area_corners_.size() == 4) {
                 std::vector<cv::Point2f> pts;
@@ -204,9 +204,8 @@ void SceneCanvas::mousePressEvent(QMouseEvent* e) {
                 }
                 Event::Area area;
                 Event::BuildArea(pts, area);
-                ev_->areas[current_name_] = area;
+                ev_->areas[current_item_] = area;
                 area_corners_.clear();
-                emit changed();
             }
             update();
         }
@@ -238,8 +237,7 @@ void SceneCanvas::mouseReleaseEvent(QMouseEvent* e) {
                 r.height = 1;
             }
             ev_->check_rect = r;
-            emit changed();
-        } else if (mode_ == Mode::Rect && !current_name_.isEmpty()) {
+        } else if (mode_ == Mode::Rect && current_item_ != SceneItem::Count) {
             cv::Rect r(drag_start_, ip);
             if (r.width < 1) {
                 r.width = 1;
@@ -247,17 +245,15 @@ void SceneCanvas::mouseReleaseEvent(QMouseEvent* e) {
             if (r.height < 1) {
                 r.height = 1;
             }
-            ev_->rects[current_name_] = r;
-            emit changed();
+            ev_->rects[current_item_] = r;
         }
     } else if (mode_ == Mode::Button || mode_ == Mode::Point) {
-        if (!current_name_.isEmpty()) {
+        if (current_item_ != SceneItem::Count) {
             if (mode_ == Mode::Button) {
-                ev_->btns[current_name_] = ip;
+                ev_->btns[current_item_] = ip;
             } else {
-                ev_->points[current_name_] = ip;
+                ev_->points[current_item_] = ip;
             }
-            emit changed();
         }
     }
     update();
@@ -296,22 +292,12 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
     mode_combo_->addItems({"识别区域", "按钮", "点", "矩形", "区域(四边形)"});
     rl->addWidget(mode_combo_);
 
-    rl->addWidget(new QLabel("名称:"));
-    name_edit_ = new QLineEdit(this);
-    rl->addWidget(name_edit_);
-
-    rl->addWidget(new QLabel("现有项:"));
+    rl->addWidget(new QLabel("场景属性"));
     items_list_ = new QListWidget(this);
     rl->addWidget(items_list_, 1);
 
-    auto* item_btns = new QHBoxLayout();
-    add_button_ = new QPushButton("添加", this);
-    delete_button_ = new QPushButton("删除", this);
-    rename_button_ = new QPushButton("重命名", this);
-    item_btns->addWidget(add_button_);
-    item_btns->addWidget(delete_button_);
-    item_btns->addWidget(rename_button_);
-    rl->addLayout(item_btns);
+    delete_button_ = new QPushButton("清除坐标", this);
+    rl->addWidget(delete_button_);
 
     status_label_ = new QLabel("", this);
     status_label_->setWordWrap(true);
@@ -329,29 +315,32 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
     root->addLayout(bottom);
 
     connect(scene_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int) { LoadScene(scene_combo_->currentText()); });
+            this, [this](int index) {
+                if (index >= 0) {
+                    LoadScene(static_cast<SceneId>(scene_combo_->itemData(index).toInt()));
+                }
+            });
     connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int idx) {
                 canvas_->SetMode(static_cast<SceneCanvas::Mode>(idx));
                 RefreshItems();
             });
-    connect(items_list_, &QListWidget::currentTextChanged, this,
-            [this](const QString& t) {
-                name_edit_->setText(t);
-                canvas_->SetCurrentName(t);
+    connect(items_list_, &QListWidget::currentItemChanged, this,
+            [this](QListWidgetItem* current) {
+                const auto item = current
+                    ? static_cast<SceneItem>(current->data(Qt::UserRole).toInt())
+                    : SceneItem::Count;
+                canvas_->SetCurrentItem(item);
+                delete_button_->setEnabled(current != nullptr);
             });
-    connect(add_button_, &QPushButton::clicked, this,
-            &SceneEditorDialog::AddItem);
     connect(delete_button_, &QPushButton::clicked, this,
             &SceneEditorDialog::DeleteItem);
-    connect(rename_button_, &QPushButton::clicked, this,
-            &SceneEditorDialog::RenameItem);
     connect(upload_button_, &QPushButton::clicked, this,
             &SceneEditorDialog::UploadScreenshot);
     connect(capture_button_, &QPushButton::clicked, this,
             &SceneEditorDialog::CaptureFrame);
     connect(save_button_, &QPushButton::clicked, this, [this]() {
-        if (working_.name.isEmpty()) {
+        if (working_.id == SceneId::Count) {
             return;
         }
         try {
@@ -364,36 +353,21 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
         }
     });
     connect(close_button, &QPushButton::clicked, this, &QDialog::accept);
-    connect(canvas_, &SceneCanvas::changed, this,
-            [this]() { RefreshItems(); });
-
-    auto names = Events::GetSceneNames();
-    if (names.isEmpty()) {
-        status_label_->setText("没有找到任何场景");
-        save_button_->setEnabled(false);
-    } else {
-        scene_combo_->blockSignals(true);
-        scene_combo_->addItems(names);
-        scene_combo_->blockSignals(false);
-        LoadScene(names.first());
+    {
+        const QSignalBlocker blocker(scene_combo_);
+        for (const auto& definition : GetSceneDefinitions()) {
+            scene_combo_->addItem(definition.name, static_cast<int>(definition.id));
+        }
     }
+    LoadScene(GetSceneDefinitions().front().id);
 }
 
 SceneCanvas::Mode SceneEditorDialog::CurrentMode() const {
     return static_cast<SceneCanvas::Mode>(mode_combo_->currentIndex());
 }
 
-void SceneEditorDialog::LoadScene(const QString& name) {
-    if (name.isEmpty()) {
-        return;
-    }
-    try {
-        working_ = Events::GetEventCopy(name);
-    } catch (const std::exception& e) {
-        status_label_->setText(QString("加载失败: %1").arg(e.what()));
-        return;
-    }
-    current_scene_ = name;
+void SceneEditorDialog::LoadScene(SceneId id) {
+    working_ = Events::GetEventCopy(id);
     canvas_->SetEvent(&working_);
     canvas_->SetMode(CurrentMode());
     RefreshItems();
@@ -402,121 +376,57 @@ void SceneEditorDialog::LoadScene(const QString& name) {
 }
 
 void SceneEditorDialog::RefreshItems() {
-    SceneCanvas::Mode mode = CurrentMode();
-    bool named = mode != SceneCanvas::Mode::Check;
-    name_edit_->setEnabled(named);
-    items_list_->setEnabled(named);
-    add_button_->setEnabled(named);
-    delete_button_->setEnabled(named);
-    rename_button_->setEnabled(named);
-
-    QString prev = items_list_->currentItem() ? items_list_->currentItem()->text()
-                                              : name_edit_->text();
-
-    QStringList names;
-    switch (mode) {
-        case SceneCanvas::Mode::Button: names = working_.btns.keys(); break;
-        case SceneCanvas::Mode::Point: names = working_.points.keys(); break;
-        case SceneCanvas::Mode::Rect: names = working_.rects.keys(); break;
-        case SceneCanvas::Mode::Area: names = working_.areas.keys(); break;
-        default: break;
+    const auto& definition = GetSceneDefinition(working_.id);
+    const std::vector<SceneItem>* items = nullptr;
+    switch (CurrentMode()) {
+        case SceneCanvas::Mode::Button: items = &definition.buttons; break;
+        case SceneCanvas::Mode::Point: items = &definition.points; break;
+        case SceneCanvas::Mode::Rect: items = &definition.rects; break;
+        case SceneCanvas::Mode::Area: items = &definition.areas; break;
+        case SceneCanvas::Mode::Check: break;
     }
-    names.sort();
 
-    items_list_->blockSignals(true);
-    items_list_->clear();
-    items_list_->addItems(names);
-    items_list_->blockSignals(false);
-
-    if (!names.isEmpty()) {
-        int idx = names.indexOf(prev);
-        if (idx < 0) {
-            idx = 0;
+    const auto* current = items_list_->currentItem();
+    const QVariant previous = current ? current->data(Qt::UserRole) : QVariant();
+    QListWidgetItem* selection = nullptr;
+    {
+        const QSignalBlocker blocker(items_list_);
+        items_list_->clear();
+        if (items) {
+            for (SceneItem item : *items) {
+                auto* row = new QListWidgetItem(GetSceneItemName(item), items_list_);
+                row->setData(Qt::UserRole, static_cast<int>(item));
+                if (row->data(Qt::UserRole) == previous) {
+                    selection = row;
+                }
+            }
+            if (!selection) {
+                selection = items_list_->item(0);
+            }
         }
-        items_list_->setCurrentRow(idx);
-    } else {
-        name_edit_->clear();
-        canvas_->SetCurrentName(QString());
     }
-}
-
-void SceneEditorDialog::AddItem() {
-    SceneCanvas::Mode mode = CurrentMode();
-    if (mode == SceneCanvas::Mode::Check) {
-        return;
-    }
-    QString name = name_edit_->text().trimmed();
-    if (name.isEmpty()) {
-        QMessageBox::warning(this, "提示", "请输入名称");
-        return;
-    }
-    switch (mode) {
-        case SceneCanvas::Mode::Button: working_.btns[name] = cv::Point(-1, -1); break;
-        case SceneCanvas::Mode::Point: working_.points[name] = cv::Point(-1, -1); break;
-        case SceneCanvas::Mode::Rect: working_.rects[name] = cv::Rect(); break;
-        case SceneCanvas::Mode::Area: working_.areas[name] = Event::Area(); break;
-        default: break;
-    }
-    RefreshItems();
-    auto found = items_list_->findItems(name, Qt::MatchExactly);
-    if (!found.isEmpty()) {
-        items_list_->setCurrentItem(found.first());
+    items_list_->setEnabled(selection != nullptr);
+    items_list_->setCurrentItem(selection);
+    if (!selection) {
+        delete_button_->setEnabled(false);
+        canvas_->SetCurrentItem(SceneItem::Count);
     }
 }
 
 void SceneEditorDialog::DeleteItem() {
-    SceneCanvas::Mode mode = CurrentMode();
-    QString name = items_list_->currentItem() ? items_list_->currentItem()->text()
-                                              : QString();
-    if (name.isEmpty()) {
+    const auto* current = items_list_->currentItem();
+    if (!current) {
         return;
     }
-    switch (mode) {
-        case SceneCanvas::Mode::Button: working_.btns.remove(name); break;
-        case SceneCanvas::Mode::Point: working_.points.remove(name); break;
-        case SceneCanvas::Mode::Rect: working_.rects.remove(name); break;
-        case SceneCanvas::Mode::Area: working_.areas.remove(name); break;
-        default: break;
+    const auto item = static_cast<SceneItem>(current->data(Qt::UserRole).toInt());
+    switch (CurrentMode()) {
+        case SceneCanvas::Mode::Button: working_.btns.remove(item); break;
+        case SceneCanvas::Mode::Point: working_.points.remove(item); break;
+        case SceneCanvas::Mode::Rect: working_.rects.remove(item); break;
+        case SceneCanvas::Mode::Area: working_.areas.remove(item); break;
+        case SceneCanvas::Mode::Check: break;
     }
-    RefreshItems();
-}
-
-void SceneEditorDialog::RenameItem() {
-    SceneCanvas::Mode mode = CurrentMode();
-    QString old = items_list_->currentItem() ? items_list_->currentItem()->text()
-                                             : QString();
-    QString nw = name_edit_->text().trimmed();
-    if (old.isEmpty() || nw.isEmpty() || old == nw) {
-        return;
-    }
-    switch (mode) {
-        case SceneCanvas::Mode::Button: {
-            auto v = working_.btns.take(old);
-            working_.btns[nw] = v;
-            break;
-        }
-        case SceneCanvas::Mode::Point: {
-            auto v = working_.points.take(old);
-            working_.points[nw] = v;
-            break;
-        }
-        case SceneCanvas::Mode::Rect: {
-            auto v = working_.rects.take(old);
-            working_.rects[nw] = v;
-            break;
-        }
-        case SceneCanvas::Mode::Area: {
-            auto v = working_.areas.take(old);
-            working_.areas[nw] = v;
-            break;
-        }
-        default: break;
-    }
-    RefreshItems();
-    auto found = items_list_->findItems(nw, Qt::MatchExactly);
-    if (!found.isEmpty()) {
-        items_list_->setCurrentItem(found.first());
-    }
+    canvas_->update();
 }
 
 void SceneEditorDialog::UploadScreenshot() {

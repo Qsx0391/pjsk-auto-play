@@ -3,50 +3,52 @@
 #include <spdlog/spdlog.h>
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <algorithm>
+#include <mutex>
+#include <stdexcept>
 
-#include "common/time_utils.h"
 #include "common/cv_utils.h"
 
 namespace psh {
 
-const Event& Events::GetEvent(const QString& name) {
+std::shared_ptr<const Event> Events::GetEvent(SceneId id) {
     auto& inst = instance();
     std::shared_lock lock(inst.mutex_);
-    auto it = inst.events_.find(name);
-    if (it == inst.events_.end()) {
-        throw std::runtime_error("Invalid event name");
+    auto event = inst.events_.value(id);
+    if (!event || event->check_img_.empty()) {
+        throw std::runtime_error(
+            "Scene configuration is unavailable: " + GetSceneDefinition(id).name.toStdString());
     }
-    return it.value();
+    return event;
 }
 
-Event Events::GetEventCopy(const QString& name) {
+Event Events::GetEventCopy(SceneId id) {
     auto& inst = instance();
     std::shared_lock lock(inst.mutex_);
-    auto it = inst.events_.find(name);
-    if (it == inst.events_.end()) {
-        throw std::runtime_error("Invalid event name");
+    const auto stored = inst.events_.value(id);
+    lock.unlock();
+    if (!stored) {
+        throw std::out_of_range("Invalid scene ID");
     }
-    Event ev = it.value();
-    if (!ev.full_img.empty()) {
-        ev.full_img = ev.full_img.clone();
-    }
-    return ev;
+    Event event = *stored;
+    event.full_img = event.full_img.clone();
+    return event;
 }
 
-const Event* Events::MatchEventByName(const std::vector<QString>& names,
-                                      cv::Mat img, double min_psnr) {
+std::shared_ptr<const Event> Events::MatchEvent(
+    const std::vector<SceneId>& ids, const cv::Mat& img, double min_psnr) {
     auto& inst = instance();
     std::shared_lock lock(inst.mutex_);
-    for (const auto& name : names) {
-        auto it = inst.events_.find(name);
-        if (it == inst.events_.end()) {
-            continue;
-        }
-        const Event& event = it.value();
-        if (event.Check(img, min_psnr)) {
-            return &event;
+    for (SceneId id : ids) {
+        auto event = inst.events_.value(id);
+        if (event && !event->check_img_.empty() && event->Check(img, min_psnr)) {
+            return event;
         }
     }
     return nullptr;
@@ -61,7 +63,7 @@ void Events::Reload() {
 void Events::SaveEvent(const Event& ev) {
     QString root = GetEventsDir();
     QDir().mkpath(root);
-    QString dirPath = QDir(root).filePath(ev.name);
+    QString dirPath = QDir(root).filePath(GetSceneDefinition(ev.id).name);
     ev.SaveToDir(dirPath);
     Reload();
 }
@@ -74,22 +76,15 @@ QString Events::GetEventsDir() {
     return dir;
 }
 
-QStringList Events::GetSceneNames() {
-    auto& inst = instance();
-    std::shared_lock lock(inst.mutex_);
-    QStringList names = inst.events_.keys();
-    names.sort();
-    return names;
-}
-
 Events& Events::instance() {
     static Events inst;
     return inst;
 }
 
-Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
+Event Events::ParseEventDir(const QString& dirPath,
+                            const SceneDefinition& definition) {
     Event ev;
-    ev.name = name;
+    ev.id = definition.id;
 
     QDir evDir(dirPath);
 
@@ -120,10 +115,10 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
             // buttons
             if (root.contains("buttons")) {
                 QJsonObject obj = root["buttons"].toObject();
-                for (auto it = obj.begin(); it != obj.end(); ++it) {
-                    QJsonArray arr = it.value().toArray();
+                for (SceneItem item : definition.buttons) {
+                    QJsonArray arr = obj.value(GetSceneItemName(item)).toArray();
                     if (arr.size() == 2)
-                        ev.btns[it.key()] =
+                        ev.btns[item] =
                             cv::Point(arr[0].toInt(), arr[1].toInt());
                 }
             }
@@ -131,10 +126,10 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
             // points
             if (root.contains("points")) {
                 QJsonObject obj = root["points"].toObject();
-                for (auto it = obj.begin(); it != obj.end(); ++it) {
-                    QJsonArray arr = it.value().toArray();
+                for (SceneItem item : definition.points) {
+                    QJsonArray arr = obj.value(GetSceneItemName(item)).toArray();
                     if (arr.size() == 2)
-                        ev.points[it.key()] =
+                        ev.points[item] =
                             cv::Point(arr[0].toInt(), arr[1].toInt());
                 }
             }
@@ -142,8 +137,8 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
             // rects
             if (root.contains("rects")) {
                 QJsonObject obj = root["rects"].toObject();
-                for (auto it = obj.begin(); it != obj.end(); ++it) {
-                    QJsonObject robj = it.value().toObject();
+                for (SceneItem item : definition.rects) {
+                    QJsonObject robj = obj.value(GetSceneItemName(item)).toObject();
                     if (robj.contains("tl") && robj.contains("width") &&
                         robj.contains("height")) {
                         QJsonArray tl = robj["tl"].toArray();
@@ -152,7 +147,7 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
                             int y = tl[1].toInt();
                             int w = robj["width"].toInt();
                             int h = robj["height"].toInt();
-                            ev.rects[it.key()] = cv::Rect(x, y, w, h);
+                            ev.rects[item] = cv::Rect(x, y, w, h);
                         }
                     }
                 }
@@ -161,8 +156,8 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
             // areas
             if (root.contains("areas")) {
                 QJsonObject obj = root["areas"].toObject();
-                for (auto it = obj.begin(); it != obj.end(); ++it) {
-                    QJsonArray arr = it.value().toArray();
+                for (SceneItem item : definition.areas) {
+                    QJsonArray arr = obj.value(GetSceneItemName(item)).toArray();
                     if (arr.size() == 4) {
                         std::vector<cv::Point2f> src_pts;
                         for (int i = 0; i < 4; i++) {
@@ -175,7 +170,7 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
                         if (src_pts.size() == 4) {
                             Event::Area area;
                             Event::BuildArea(src_pts, area);
-                            ev.areas[it.key()] = area;
+                            ev.areas[item] = area;
                         }
                     }
                 }
@@ -191,24 +186,24 @@ Event Events::ParseEventDir(const QString& dirPath, const QString& name) {
 void Events::loadEvents() {
     const QString root = GetEventsDir();
     const QDir baseDir(root);
-    QHash<QString, Event> loaded;
+    QHash<SceneId, std::shared_ptr<const Event>> loaded;
     if (!baseDir.exists()) {
         spdlog::warn("场景目录不存在: {}", root.toStdString());
     }
-    const QStringList eventNames =
-        baseDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString& name : eventNames) {
-        Event event = ParseEventDir(baseDir.filePath(name), name);
+    int configured = 0;
+    for (const auto& definition : GetSceneDefinitions()) {
+        Event event = ParseEventDir(baseDir.filePath(definition.name), definition);
         if (event.check_img_.empty()) {
-            spdlog::warn("Skipping scene '{}': missing or invalid screenshot/check region ({})",
-                         name.toStdString(), root.toStdString());
-            continue;
+            spdlog::warn("Scene '{}': missing or invalid screenshot/check region ({})",
+                         definition.name.toStdString(), root.toStdString());
+        } else {
+            ++configured;
         }
-        loaded.insert(name, std::move(event));
+        loaded.insert(definition.id, std::make_shared<const Event>(std::move(event)));
     }
 
     events_ = std::move(loaded);
-    spdlog::info("场景识别配置已加载: {} 个场景", events_.size());
+    spdlog::info("场景识别配置已加载: {} 个场景", configured);
 }
 
 void Event::RebuildCheck() {
@@ -277,7 +272,7 @@ void Event::SaveToDir(const QString& dirPath) const {
         QJsonArray arr;
         arr.append(it.value().x);
         arr.append(it.value().y);
-        buttonsJson[it.key()] = arr;
+        buttonsJson[GetSceneItemName(it.key())] = arr;
     }
     root["buttons"] = buttonsJson;
 
@@ -286,7 +281,7 @@ void Event::SaveToDir(const QString& dirPath) const {
         QJsonArray arr;
         arr.append(it.value().x);
         arr.append(it.value().y);
-        pointsJson[it.key()] = arr;
+        pointsJson[GetSceneItemName(it.key())] = arr;
     }
     root["points"] = pointsJson;
 
@@ -299,7 +294,7 @@ void Event::SaveToDir(const QString& dirPath) const {
         r["tl"] = tl;
         r["width"] = it.value().width;
         r["height"] = it.value().height;
-        rectsJson[it.key()] = r;
+        rectsJson[GetSceneItemName(it.key())] = r;
     }
     root["rects"] = rectsJson;
 
@@ -312,7 +307,7 @@ void Event::SaveToDir(const QString& dirPath) const {
             corner.append(cvRound(pt.y));
             arr.append(corner);
         }
-        areasJson[it.key()] = arr;
+        areasJson[GetSceneItemName(it.key())] = arr;
     }
     root["areas"] = areasJson;
 
@@ -339,28 +334,28 @@ bool Event::Check(const cv::Mat& img, double min_psnr) const {
     return CalcSimilarity(roi, check_img_) >= min_psnr;
 }
 
-cv::Point Event::GetPoint(const QString& name) const {
-    if (!points.contains(name)) {
-        spdlog::error("Point '{}' not found", name.toStdString());
+cv::Point Event::GetPoint(SceneItem item) const {
+    if (!points.contains(item)) {
+        spdlog::error("Point '{}' not found", GetSceneItemName(item).toStdString());
         return cv::Point(-1, -1);
     }
-    return points[name];
+    return points[item];
 }
 
-cv::Point Event::GetButton(const QString& name) const {
-    if (!btns.contains(name)) {
-        spdlog::error("Button '{}' not found", name.toStdString());
+cv::Point Event::GetButton(SceneItem item) const {
+    if (!btns.contains(item)) {
+        spdlog::error("Button '{}' not found", GetSceneItemName(item).toStdString());
         return cv::Point(-1, -1);
     }
-    return btns[name];
+    return btns[item];
 }
 
-cv::Mat Event::GetRect(const cv::Mat& img, const QString& name) const {
-    if (!rects.contains(name)) {
-        spdlog::error("Rect '{}' not found", name.toStdString());
+cv::Mat Event::GetRect(const cv::Mat& img, SceneItem item) const {
+    if (!rects.contains(item)) {
+        spdlog::error("Rect '{}' not found", GetSceneItemName(item).toStdString());
         return cv::Mat();
     }
-    cv::Rect r = rects.value(name);
+    cv::Rect r = rects.value(item);
     if (r.x < 0 || r.y < 0 || r.x + r.width > img.cols ||
         r.y + r.height > img.rows) {
         return cv::Mat();
@@ -368,12 +363,12 @@ cv::Mat Event::GetRect(const cv::Mat& img, const QString& name) const {
     return img(r).clone();
 }
 
-Event::Area Event::GetArea(const QString& name) const {
-    if (!areas.contains(name)) {
-        spdlog::error("Area '{}' not found", name.toStdString());
+Event::Area Event::GetArea(SceneItem item) const {
+    if (!areas.contains(item)) {
+        spdlog::error("Area '{}' not found", GetSceneItemName(item).toStdString());
         return {};
     }
-    return areas[name];
+    return areas[item];
 }
 
 } // namespace psh
