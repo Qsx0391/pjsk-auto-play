@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "no_wheel_widget.h"
 #include "qt_log_sink.h"
 
 #include <QMessageBox>
@@ -218,7 +219,7 @@ void MainWindow::SetupUi() {
     mumu_path_layout->addWidget(mumu_path_button_);
     mumu_layout->addRow("安装路径：", mumu_path_layout);
 
-    mumu_inst_spin_ = new QSpinBox(this);
+    mumu_inst_spin_ = new NoWheelWidget<QSpinBox>(this);
     mumu_inst_spin_->setRange(0, 1024);
     mumu_layout->addRow("实例编号：", mumu_inst_spin_);
     left_layout->addWidget(mumu_group);
@@ -228,26 +229,26 @@ void MainWindow::SetupUi() {
     auto config_layout = new QFormLayout(config_group);
     config_layout->setLabelAlignment(Qt::AlignRight);
 
-    cv_hit_delay_spin_ = new QSpinBox(this);
+    cv_hit_delay_spin_ = new NoWheelWidget<QSpinBox>(this);
     cv_hit_delay_spin_->setRange(-1000, 1000);
     config_layout->addRow("CV 点击延迟(ms)：", cv_hit_delay_spin_);
 
-    sus_hit_delay_spin_ = new QSpinBox(this);
+    sus_hit_delay_spin_ = new NoWheelWidget<QSpinBox>(this);
     sus_hit_delay_spin_->setRange(-1000, 1000);
     config_layout->addRow("SUS 点击延迟(ms)：", sus_hit_delay_spin_);
 
-    sample_freq_spin_ = new QSpinBox(this);
+    sample_freq_spin_ = new NoWheelWidget<QSpinBox>(this);
     sample_freq_spin_->setRange(1, 1000);
     sample_freq_spin_->setValue(50);
     config_layout->addRow("检查频率(Hz)：", sample_freq_spin_);
 
-    speed_factor_combo_ = new QComboBox(this);
+    speed_factor_combo_ = new NoWheelWidget<QComboBox>(this);
     speed_factor_combo_->addItem("10.00", static_cast<int>(SpeedFactor::kSpeed10x));
     speed_factor_combo_->addItem("11.00", static_cast<int>(SpeedFactor::kSpeed11x));
     speed_factor_combo_->addItem("12.00", static_cast<int>(SpeedFactor::kSpeed12x));
     config_layout->addRow("流速：", speed_factor_combo_);
 
-    play_mode_combo_ = new QComboBox(this);
+    play_mode_combo_ = new NoWheelWidget<QComboBox>(this);
     play_mode_combo_->addItems({"单次", "单人模式", "协力模式"});
     config_layout->addRow("游戏模式：", play_mode_combo_);
 
@@ -274,9 +275,9 @@ void MainWindow::SetupUi() {
     // ---- 协力控制 ----
     auto multi_group = new QGroupBox("协力控制");
     auto multi_layout = new QHBoxLayout(multi_group);
-    multi_mode_combo_ = new QComboBox(this);
+    multi_mode_combo_ = new NoWheelWidget<QComboBox>(this);
     multi_mode_combo_->addItems({"固定难度", "自动选择"});
-    multi_max_diff_combo_ = new QComboBox(this);
+    multi_max_diff_combo_ = new NoWheelWidget<QComboBox>(this);
     multi_max_diff_combo_->addItems(
         {"Easy", "Normal", "Hard", "Expert", "Master", "Append"});
     multi_max_diff_combo_->setCurrentIndex(2);
@@ -315,8 +316,8 @@ void MainWindow::SetupUi() {
     sus_name_layout->addWidget(sus_name_edit_, 3);
     sus_name_layout->addWidget(sus_load_by_name_button_, 1);
     sus_layout->addLayout(sus_name_layout);
-    sus_matches_combo_ = new QComboBox(this);
-    sus_match_diff_combo_ = new QComboBox(this);
+    sus_matches_combo_ = new NoWheelWidget<QComboBox>(this);
+    sus_match_diff_combo_ = new NoWheelWidget<QComboBox>(this);
     sus_reload_button_ = new QPushButton("重新加载", this);
     sus_refresh_songs_button_ = new QPushButton("刷新曲库缓存", this);
 
@@ -347,7 +348,7 @@ void MainWindow::SetupUi() {
 
     auto log_control_layout = new QHBoxLayout();
     log_control_layout->addWidget(new QLabel("日志级别"));
-    log_level_combo_ = new QComboBox(this);
+    log_level_combo_ = new NoWheelWidget<QComboBox>(this);
     log_level_combo_->addItems({"Debug", "Info", "Warn", "Error"});
     log_level_combo_->setCurrentText("Info");
     clear_log_button_ = new QPushButton("清除日志", this);

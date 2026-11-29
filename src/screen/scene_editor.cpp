@@ -1,5 +1,6 @@
 #include "screen/scene_editor.h"
 #include "screen/i_screen.h"
+#include "window/no_wheel_widget.h"
 
 #include <QComboBox>
 #include <QFileDialog>
@@ -270,7 +271,7 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
 
     auto* top = new QHBoxLayout();
     top->addWidget(new QLabel("场景:"));
-    scene_combo_ = new QComboBox(this);
+    scene_combo_ = new NoWheelWidget<QComboBox>(this);
     top->addWidget(scene_combo_, 1);
     upload_button_ = new QPushButton("上传截图", this);
     top->addWidget(upload_button_);
@@ -288,7 +289,7 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
     auto* right = new QWidget();
     auto* rl = new QVBoxLayout(right);
     rl->addWidget(new QLabel("编辑类型:"));
-    mode_combo_ = new QComboBox(this);
+    mode_combo_ = new NoWheelWidget<QComboBox>(this);
     mode_combo_->addItems({"识别区域", "按钮", "点", "矩形", "区域(四边形)"});
     rl->addWidget(mode_combo_);
 
