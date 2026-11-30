@@ -1,6 +1,7 @@
 #include "player/auto_player.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include <spdlog/spdlog.h>
 
@@ -232,9 +233,17 @@ void AutoPlayer::MainLoop() {
             spdlog::info("Stop auto play");
         });
 
+        using Clock = std::chrono::steady_clock;
+        constexpr auto navigation_retry_delay = std::chrono::seconds(1);
+        constexpr int max_navigation_attempts = 3;
+
         SceneId scene = SceneId::Count;
         SceneId previous_scene = SceneId::Count;
         int count = 0;
+        bool scene_action_done = false;
+        std::optional<SceneItem> navigation_button;
+        int navigation_attempts = 0;
+        Clock::time_point next_navigation_attempt;
         while (run_flag_.load(std::memory_order_acquire)) {
             UpdateFrame();
 
@@ -288,21 +297,31 @@ void AutoPlayer::MainLoop() {
 
             cur = Events::MatchEvent(candidates, frame_.img);
             const SceneId detected = cur ? cur->id : SceneId::Count;
-            count = detected == previous_scene ? count + 1 : 1;
+            const int required_count = cur ? 5 : 20;
+            count = detected == previous_scene ? std::min(count + 1, required_count) : 1;
             previous_scene = detected;
 
-            if (scene != detected && count == (cur ? 5 : 20)) {
+            if (scene != detected && count == required_count) {
                 scene = detected;
+                scene_action_done = false;
+                navigation_button.reset();
+                navigation_attempts = 0;
+                next_navigation_attempt = {};
                 if (cur) {
                     spdlog::info("Detected event: {}",
                                  GetSceneDefinition(detected).name.toStdString());
+                }
+            }
 
+            if (cur && scene == detected && count == required_count) {
+                if (!scene_action_done) {
+                    scene_action_done = true;
                     if (detected == SceneId::SoloPlayStart ||
                         detected == SceneId::ChallengePlayStart) {
                         if (pc_.sus_mode) {
                             auto diff_opt = FindSoloDifficulty(frame_.img);
                             if (!diff_opt.has_value()) {
-                                --count; // try again later
+                                scene_action_done = false;
                             } else {
                                 auto song_name_img = GetSongNameImg(
                                     frame_.img, cur->GetArea(SceneItem::SongName));
@@ -313,8 +332,8 @@ void AutoPlayer::MainLoop() {
                                                         diff_str);
                             }
                         }
-                        if (count == 5 && mode == PlayMode::kSolo) {
-                            touch_.TouchTap(cur->GetButton(SceneItem::Confirm));
+                        if (scene_action_done && mode == PlayMode::kSolo) {
+                            navigation_button = SceneItem::Confirm;
                         }
 
                     } else if (detected == SceneId::MultiPlayStart) {
@@ -346,29 +365,41 @@ void AutoPlayer::MainLoop() {
                         }
 
                     } else if (detected == SceneId::MainMenu) {
-                        touch_.TouchTap(cur->GetButton(SceneItem::Live));
+                        navigation_button = SceneItem::Live;
 
                     } else if (detected == SceneId::LiveMenu) {
-                        auto mode =
-                            play_mode_.load(std::memory_order_acquire);
                         if (mode == PlayMode::kSolo) {
-                            touch_.TouchTap(cur->GetButton(SceneItem::SoloLive));
+                            navigation_button = SceneItem::SoloLive;
                         } else if (mode == PlayMode::kMulti) {
-                            touch_.TouchTap(cur->GetButton(SceneItem::MultiLive));
+                            navigation_button = SceneItem::MultiLive;
                         }
 
                     } else if (detected == SceneId::MemberMenu) {
-                        touch_.TouchTap(cur->GetButton(SceneItem::Exit));
+                        navigation_button = SceneItem::Exit;
 
                     } else if (detected == SceneId::SoloSongChoosing) {
-						touch_.TouchTap(cur->GetButton(SceneItem::Confirm));
+                        navigation_button = SceneItem::Confirm;
 
-					} else if (detected == SceneId::MultiModeChoosing) {
-                        touch_.TouchTap(cur->GetButton(SceneItem::Veteran));
+                    } else if (detected == SceneId::MultiModeChoosing) {
+                        navigation_button = SceneItem::Veteran;
 
                     } else if (detected == SceneId::MultiSongChoosing) {
-                        touch_.TouchTap(cur->GetButton(SceneItem::Random));
-                    } 
+                        navigation_button = SceneItem::Random;
+                    }
+                }
+
+                if (navigation_button && Clock::now() >= next_navigation_attempt &&
+                    run_flag_.load(std::memory_order_acquire)) {
+                    if (navigation_attempts < max_navigation_attempts) {
+                        touch_.TouchTap(cur->GetButton(*navigation_button));
+                        ++navigation_attempts;
+                        next_navigation_attempt = Clock::now() + navigation_retry_delay;
+                    } else {
+                        spdlog::warn("Scene '{}' did not change after {} navigation attempts",
+                                     GetSceneDefinition(scene).name.toStdString(),
+                                     navigation_attempts);
+                        navigation_button.reset();
+                    }
                 }
             }
             std::this_thread::sleep_for(
