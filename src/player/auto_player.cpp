@@ -242,7 +242,7 @@ void AutoPlayer::MainLoop() {
         std::vector<SceneId> candidates;
         switch (mode_) {
         case PlayMode::kOnce:
-            candidates = {SceneId::SoloSongPlaying, SceneId::MultiSongPlaying,
+            candidates = {SceneId::MultiRoomDisbanded, SceneId::SoloSongPlaying, SceneId::MultiSongPlaying,
                           SceneId::SoloSongConfirm, SceneId::MultiSongConfirm,
                           SceneId::ChallengeSongConfirm};
             break;
@@ -251,20 +251,22 @@ void AutoPlayer::MainLoop() {
                           SceneId::MainMenu, SceneId::LiveMenu, SceneId::MemberMenu};
             break;
         case PlayMode::kMulti:
-            candidates = {SceneId::MultiSongPlaying, SceneId::MultiSongConfirm, SceneId::MultiModeChoosing,
+            candidates = {SceneId::MultiRoomDisbanded, SceneId::MultiSongPlaying,
+                          SceneId::MultiSongConfirm, SceneId::MultiModeChoosing,
                           SceneId::MultiSongChoosing, SceneId::MainMenu,
                           SceneId::LiveMenu, SceneId::MemberMenu};
             break;
         }
 
-        std::uint64_t completed_rounds = 0;
-        while (running()) {
-            const auto capture = [this] {
-                UpdateFrame();
-                return frame_.img;
-            };
-            const auto interrupted = [&] { return !running(); };
+        const auto capture = [this] {
+            UpdateFrame();
+            return frame_.img;
+        };
+        const auto interrupted = [&] { return !running(); };
 
+        std::uint64_t completed_rounds = 0;
+        int button_attempts = 3;
+        while (running()) {
             SceneStability stability(interrupted);
             const auto scene = stability.WaitForMatch(candidates, capture, 15s);
             std::optional<SceneItem> button;
@@ -290,6 +292,10 @@ void AutoPlayer::MainLoop() {
                     button = mode_ == PlayMode::kSolo ? SceneItem::SoloLive : SceneItem::MultiLive;
                     break;
                 case SceneId::MemberMenu:
+                    button = SceneItem::Exit;
+                    break;
+                case SceneId::MultiRoomDisbanded:
+                    multi_sus_request_.reset();
                     button = SceneItem::Exit;
                     break;
                 case SceneId::SoloSongChoosing:
@@ -372,6 +378,7 @@ void AutoPlayer::MainLoop() {
                         continue;
                     }
                     button = SceneItem::Confirm;
+                    button_attempts = 1;
                     break;
                 }
                 default:
@@ -385,8 +392,8 @@ void AutoPlayer::MainLoop() {
                     }
                     SceneExit result;
                     do {
-                        result = WaitForSceneExit(*scene, capture, run_flag_, interrupted,
-                                                  tap, 30s, 3);
+                        result = WaitForSceneExit(*scene, capture, run_flag_, interrupted, tap, 30s,
+                                                  button_attempts);
                     } while (!button && result == SceneExit::TimedOut);
                     if (result == SceneExit::TimedOut) {
                         spdlog::warn("Auto play timed out leaving scene '{}'", scene->name.toStdString());

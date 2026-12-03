@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -324,6 +325,18 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
     mode_combo_->addItems({"识别区域", "按钮", "点", "矩形", "区域(四边形)"});
     rl->addWidget(mode_combo_);
 
+    rl->addWidget(new QLabel("识别策略"));
+    check_method_combo_ = new NoWheelWidget<QComboBox>(this);
+    using CheckMethod = Scene::CheckMethod;
+    check_method_combo_->addItem("截图相似度", static_cast<int>(CheckMethod::Psnr));
+    check_method_combo_->addItem("白色字形模板", static_cast<int>(CheckMethod::WhiteText));
+    check_method_combo_->addItem("日文 OCR", static_cast<int>(CheckMethod::Ocr));
+    rl->addWidget(check_method_combo_);
+    check_text_edit_ = new QLineEdit(this);
+    check_text_edit_->setPlaceholderText("输入 OCR 必须包含的文字");
+    check_text_edit_->setAccessibleName("OCR 匹配文字");
+    rl->addWidget(check_text_edit_);
+
     rl->addWidget(new QLabel("场景属性"));
     items_list_ = new QListWidget(this);
     rl->addWidget(items_list_, 1);
@@ -365,6 +378,16 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
                 canvas_->SetCurrentItem(item);
                 delete_button_->setEnabled(current != nullptr);
             });
+    connect(check_method_combo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index >= 0) {
+            working_.check_method = static_cast<CheckMethod>(
+                check_method_combo_->itemData(index).toInt());
+        }
+        check_text_edit_->setVisible(working_.check_method == CheckMethod::Ocr);
+    });
+    connect(check_text_edit_, &QLineEdit::textEdited, this, [this](const QString& text) {
+        working_.check_text = text;
+    });
     connect(add_scene_button, &QPushButton::clicked, this, &SceneEditorDialog::AddScene);
     connect(delete_scene_button_, &QPushButton::clicked, this, &SceneEditorDialog::DeleteScene);
     connect(add_item_button_, &QPushButton::clicked, this, &SceneEditorDialog::AddItem);
@@ -418,6 +441,14 @@ void SceneEditorDialog::LoadScene(const QString& name) {
     RefreshItems();
     delete_scene_button_->setEnabled(has_scene);
     mode_combo_->setEnabled(has_scene);
+    {
+        const QSignalBlocker blocker(check_method_combo_);
+        check_method_combo_->setCurrentIndex(
+            check_method_combo_->findData(static_cast<int>(working_.check_method)));
+    }
+    check_method_combo_->setEnabled(has_scene);
+    check_text_edit_->setText(working_.check_text);
+    check_text_edit_->setVisible(has_scene && working_.check_method == Scene::CheckMethod::Ocr);
     upload_button_->setEnabled(has_scene);
     capture_button_->setEnabled(has_scene && screen_);
     save_button_->setEnabled(has_scene);

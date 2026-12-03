@@ -121,14 +121,22 @@ cv::Mat PreprocessWhiteTextForOCR(const cv::Mat& image) {
     }
 }
 
-QString ExtractSongNameFromImage(const cv::Mat& image) {
+static std::pair<QString, int> ReadJapaneseTextLine(const cv::Mat& image) {
     const cv::Mat processed = PreprocessWhiteTextForOCR(image);
     Pix* pix = CvMatToPix(processed);
-    if (!pix) return QString();
+    if (!pix) return {};
 
-    auto [text_jpn, conf_jpn] = OcrOnceWithLang(pix, "jpn");
+    auto result = OcrOnceWithLang(pix, "jpn");
     pixDestroy(&pix);
+    return result;
+}
 
+QString RecognizeJapaneseTextLine(const cv::Mat& image) {
+    return ReadJapaneseTextLine(image).first;
+}
+
+QString ExtractSongNameFromImage(const cv::Mat& image) {
+    auto [text_jpn, conf_jpn] = ReadJapaneseTextLine(image);
     spdlog::info("OCR result (JPN): {} (conf={})",
                  text_jpn.toUtf8().constData(), conf_jpn);
     return text_jpn;

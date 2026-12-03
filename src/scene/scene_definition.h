@@ -27,6 +27,7 @@ enum class SceneId {
     StoryReward,
     SoloLiveClear,
     MultiLiveClear,
+    MultiRoomDisbanded,
     Count
 };
 

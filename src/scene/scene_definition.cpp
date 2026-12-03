@@ -77,6 +77,8 @@ GetSceneDefinitions() {
          {Item::Next}, {}, {}, {}},
         {SceneId::MultiLiveClear, QStringLiteral("multi_live_clear"),
          {Item::Next}, {}, {}, {}},
+        {SceneId::MultiRoomDisbanded, QStringLiteral("multi_room_disbanded"),
+         {Item::Exit}, {}, {}, {}},
     }};
     return definitions;
 }

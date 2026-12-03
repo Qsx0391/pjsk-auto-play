@@ -18,14 +18,38 @@
 #include <stdexcept>
 
 #include "common/cv_utils.h"
+#include "ocr/ocr_utils.h"
 
 namespace psh {
+
+namespace {
+
+bool ContainsRegion(const cv::Mat& image, const cv::Rect& region) {
+    return !image.empty() && !region.empty() && region.x >= 0 && region.y >= 0 &&
+           region.width <= image.cols - region.x && region.height <= image.rows - region.y;
+}
+
+cv::Mat WhiteTextMask(const cv::Mat& image) {
+    cv::Mat mask;
+    const cv::Scalar lower = image.channels() == 4
+        ? cv::Scalar(210, 210, 210, 0) : cv::Scalar::all(210);
+    cv::inRange(image, lower, cv::Scalar::all(255), mask);
+    return mask;
+}
+
+QString NormalizeCheckText(QString text) {
+    static const QRegularExpression whitespace(QStringLiteral("\\s+"),
+        QRegularExpression::UseUnicodePropertiesOption);
+    return text.normalized(QString::NormalizationForm_KC).remove(whitespace);
+}
+
+} // namespace
 
 std::shared_ptr<const Scene> Scenes::GetScene(SceneId id) {
     auto& inst = instance();
     std::shared_lock lock(inst.mutex_);
     auto scene = inst.scenes_.value(GetSceneDefinition(id).name);
-    if (!scene || scene->check_img_.empty()) {
+    if (!scene || !scene->HasCheck()) {
         throw std::runtime_error(
             "Scene configuration is unavailable: " + GetSceneDefinition(id).name.toStdString());
     }
@@ -49,12 +73,14 @@ std::shared_ptr<const Scene> Scenes::MatchScene(
     const std::vector<SceneId>& ids, const cv::Mat& img, std::optional<double> min_psnr) {
     auto& inst = instance();
     std::shared_lock lock(inst.mutex_);
+    const auto scenes = inst.scenes_;
+    lock.unlock();
     for (SceneId id : ids) {
         if (static_cast<std::size_t>(id) >= GetSceneDefinitions().size()) {
             continue;
         }
-        auto scene = inst.scenes_.value(GetSceneDefinition(id).name);
-        if (scene && !scene->check_img_.empty() &&
+        auto scene = scenes.value(GetSceneDefinition(id).name);
+        if (scene && scene->HasCheck() &&
             scene->Check(img, min_psnr.value_or(scene->min_match_psnr_))) {
             return scene;
         }
@@ -178,6 +204,15 @@ Scene Scenes::ParseSceneDir(const QString& dirPath,
                 scene.check_rect = cv::Rect(c["x"].toInt(), c["y"].toInt(),
                                          c["width"].toInt(),
                                          c["height"].toInt());
+                const auto method = c.value("method");
+                if (method == QStringLiteral("white_text")) {
+                    scene.check_method = Scene::CheckMethod::WhiteText;
+                } else if (method == QStringLiteral("ocr")) {
+                    scene.check_method = Scene::CheckMethod::Ocr;
+                    scene.check_text = c.value("text").toString();
+                } else if (!method.isUndefined() && method != QStringLiteral("psnr")) {
+                    scene.check_method = Scene::CheckMethod::Unknown;
+                }
             }
 
             auto readItems = [&](const char* group, auto& items, auto parse) {
@@ -281,11 +316,14 @@ void Scenes::loadScenes() {
         case SceneId::MultiLiveClear:
             scene.stable_for = 200ms;
             break;
+        case SceneId::MultiRoomDisbanded:
+            scene.stable_for = 0ms;
+            break;
         default:
             break;
         }
-        if (scene.check_img_.empty()) {
-            spdlog::warn("Scene '{}': missing or invalid screenshot/check region ({})",
+        if (!scene.HasCheck()) {
+            spdlog::warn("Scene '{}': missing or invalid recognition configuration ({})",
                          name.toStdString(), root.toStdString());
         } else {
             ++configured;
@@ -306,17 +344,35 @@ void Scenes::loadScenes() {
     spdlog::info("场景识别配置已加载: {} 个场景", configured);
 }
 
+bool Scene::HasCheck() const {
+    switch (check_method) {
+    case CheckMethod::Psnr:
+    case CheckMethod::WhiteText:
+        return !check_img_.empty();
+    case CheckMethod::Ocr:
+        return !check_rect.empty() && check_rect.x >= 0 && check_rect.y >= 0 &&
+               !NormalizeCheckText(check_text).isEmpty();
+    case CheckMethod::Unknown:
+        return false;
+    }
+    return false;
+}
+
 void Scene::RebuildCheck() {
     check_img_.release();
-    if (full_img.empty() || check_rect.width <= 0 || check_rect.height <= 0) {
+    if (check_method == CheckMethod::Ocr || check_method == CheckMethod::Unknown ||
+        !ContainsRegion(full_img, check_rect)) {
         return;
     }
-    cv::Rect r = check_rect;
-    if (r.x < 0 || r.y < 0 || r.x + r.width > full_img.cols ||
-        r.y + r.height > full_img.rows) {
-        return;
+    const auto roi = full_img(check_rect);
+    if (check_method == CheckMethod::Psnr) {
+        check_img_ = roi.clone();
+    } else {
+        auto mask = WhiteTextMask(roi);
+        if (cv::countNonZero(mask) > 0) {
+            check_img_ = std::move(mask);
+        }
     }
-    check_img_ = full_img(r).clone();
 }
 
 void Scene::BuildArea(const std::vector<cv::Point2f>& src_pts, Area& out) {
@@ -343,6 +399,16 @@ void Scene::BuildArea(const std::vector<cv::Point2f>& src_pts, Area& out) {
 }
 
 void Scene::SaveToDir(const QString& dirPath) const {
+    if (check_method == CheckMethod::Unknown) {
+        throw std::runtime_error("Unknown scene recognition method");
+    }
+    if (check_method != CheckMethod::Psnr) {
+        Scene validated = *this;
+        validated.RebuildCheck();
+        if (!validated.HasCheck()) {
+            throw std::runtime_error("Invalid scene recognition region, template or text");
+        }
+    }
     if (!QDir().mkpath(dirPath)) {
         throw std::runtime_error("Could not create scene directory");
     }
@@ -365,8 +431,15 @@ void Scene::SaveToDir(const QString& dirPath) const {
 
     QJsonObject root{{"version", 1}};
     if (!check_rect.empty()) {
-        root["check"] = QJsonObject{{"x", check_rect.x}, {"y", check_rect.y},
-                                    {"width", check_rect.width}, {"height", check_rect.height}};
+        QJsonObject check{{"x", check_rect.x}, {"y", check_rect.y},
+                          {"width", check_rect.width}, {"height", check_rect.height}};
+        if (check_method == CheckMethod::WhiteText) {
+            check["method"] = QStringLiteral("white_text");
+        } else if (check_method == CheckMethod::Ocr) {
+            check["method"] = QStringLiteral("ocr");
+            check["text"] = check_text;
+        }
+        root["check"] = check;
     }
 
     auto writeItems = [&](const char* group, const auto& items, auto serialize) {
@@ -397,19 +470,30 @@ void Scene::SaveToDir(const QString& dirPath) const {
 }
 
 bool Scene::Check(const cv::Mat& img, double min_psnr) const {
-    if (check_img_.empty()) {
-        spdlog::error("Check image is empty");
+    if (!HasCheck() || !ContainsRegion(img, check_rect)) {
         return false;
     }
 
-    if (check_rect.x < 0 || check_rect.y < 0 ||
-        check_rect.x + check_rect.width > img.cols ||
-        check_rect.y + check_rect.height > img.rows) {
+    const auto roi = img(check_rect);
+    switch (check_method) {
+    case CheckMethod::Psnr:
+        return roi.type() == check_img_.type() && CalcSimilarity(roi, check_img_) >= min_psnr;
+    case CheckMethod::WhiteText: {
+        constexpr double kMinOverlap = 0.75;
+        const auto mask = WhiteTextMask(roi);
+        cv::Mat intersection;
+        cv::bitwise_and(mask, check_img_, intersection);
+        const double common = cv::countNonZero(intersection);
+        const double total = cv::countNonZero(mask) + cv::countNonZero(check_img_) - common;
+        return common >= kMinOverlap * total;
+    }
+    case CheckMethod::Ocr:
+        return NormalizeCheckText(RecognizeJapaneseTextLine(roi))
+            .contains(NormalizeCheckText(check_text));
+    case CheckMethod::Unknown:
         return false;
     }
-
-    cv::Mat roi = img(check_rect);
-    return CalcSimilarity(roi, check_img_) >= min_psnr;
+    return false;
 }
 
 cv::Point Scene::GetPoint(SceneItem item) const {

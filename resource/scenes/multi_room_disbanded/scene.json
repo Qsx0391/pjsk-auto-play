@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "check": {
+        "x": 470,
+        "y": 340,
+        "width": 340,
+        "height": 42,
+        "method": "white_text"
+    },
+    "buttons": {
+        "exit": [42, 42]
+    },
+    "points": {},
+    "rects": {},
+    "areas": {}
+}

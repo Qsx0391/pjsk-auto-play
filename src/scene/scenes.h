@@ -20,6 +20,8 @@ namespace psh {
 
 class Scene {
 public:
+    enum class CheckMethod { Psnr, WhiteText, Ocr, Unknown };
+
     struct Area {
         std::vector<cv::Point2f> src_pts;  // 4 个原始角点，用于显示/编辑
         cv::Mat M;                          // 透视变换矩阵
@@ -34,6 +36,8 @@ public:
     std::chrono::milliseconds stable_for{800};
     cv::Mat full_img;     // 完整截图（可能为空）
     cv::Rect check_rect;  // 识别区域
+    CheckMethod check_method = CheckMethod::Psnr;
+    QString check_text;  // OCR 结果中必须包含的文字
 
     QHash<QString, std::optional<cv::Point>> points;
     QHash<QString, std::optional<cv::Point>> btns;
@@ -58,7 +62,8 @@ private:
 
     double min_match_psnr_ = 35.0;
     cv::Mat check_img_;
-    void RebuildCheck();  // 从 full_img + check_rect 派生 check_img_
+    bool HasCheck() const;
+    void RebuildCheck();
 };
 
 class Scenes {

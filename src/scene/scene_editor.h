@@ -13,6 +13,7 @@
 class QComboBox;
 class QListWidget;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QPaintEvent;
 class QMouseEvent;
@@ -79,6 +80,8 @@ private:
 
     QComboBox* scene_combo_ = nullptr;
     QComboBox* mode_combo_ = nullptr;
+    QComboBox* check_method_combo_ = nullptr;
+    QLineEdit* check_text_edit_ = nullptr;
     QListWidget* items_list_ = nullptr;
     SceneCanvas* canvas_ = nullptr;
     QLabel* status_label_ = nullptr;
