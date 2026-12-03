@@ -94,7 +94,7 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
             note.color       = color_enum;
             note.box         = box;
             note.hit_pos     = hit_line_.PosOf(line, pos);
-            note.hit_time_ms = EstimateHitTimeFromTrackRow(pos.y - track_area_.y) + frame.capture_time_ms;
+            note.hit_time = EstimateHitTimeFromTrackRow(pos.y - track_area_.y) + frame.capture_time;
             note.hit_width   = projected_width;
             note.hold        = FindHoldType(frame, color_enum, box);
             note.is_slide    = color_enum == NoteColor::Red || color_enum == NoteColor::Yellow;
@@ -151,7 +151,7 @@ HorizontalSegment NoteFinder::TrackLineOf(int line_y) const {
     return {{center - (width + 1) / 2, line_y}, width};
 }
 
-int NoteFinder::EstimateHitTimeFromTrackRow(int row) const {
+Milliseconds NoteFinder::EstimateHitTimeFromTrackRow(int row) const {
     return estimator_.EstimateHitTime(row, hit_line_.pos.y - track_area_.y);
 }
 

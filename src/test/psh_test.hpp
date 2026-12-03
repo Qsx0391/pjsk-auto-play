@@ -35,9 +35,10 @@ static void TestTouch() {
     auto mumu = BuildMumuClient();
     TouchController touch(mumu);
     TouchExecutor executor = touch.CreateExecutor();
+    executor.SetBaseTime(Now());
     for (int i = 0; i < 10; ++i) {
-        executor.TouchTap(GetCurrentTimeMs() + i * 1000,
-                          cv::Point{300, 100 + i * 100}, 10 * 1000);
+        executor.TouchTap(i * std::chrono::seconds{1},
+                          cv::Point{300, 100 + i * 100}, std::chrono::seconds{10});
     }
     executor.Start();
     executor.Shutdown(false);

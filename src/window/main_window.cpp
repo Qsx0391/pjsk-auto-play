@@ -157,11 +157,11 @@ void MainWindow::LoadSettings() {
 
     const auto& pc = PlayConfig{};
     cv_hit_delay_spin_->setValue(
-        settings.value("play/cv_hit_delay", pc.cv_hit_delay_ms).toInt());
+        settings.value("play/cv_hit_delay", static_cast<int>(pc.cv_hit_delay.count())).toInt());
     sus_hit_delay_spin_->setValue(
-        settings.value("play/sus_hit_delay", pc.sus_hit_delay_ms).toInt());
+        settings.value("play/sus_hit_delay", static_cast<int>(pc.sus_hit_delay.count())).toInt());
     sample_freq_spin_->setValue(
-        settings.value("play/sample_freq", 1000 / pc.check_loop_delay_ms)
+        settings.value("play/sample_freq", static_cast<int>(std::chrono::seconds{1} / pc.check_loop_delay))
             .toInt());
 
     img_show_checkbox_->setChecked(false);
@@ -481,7 +481,7 @@ void MainWindow::CreateConnections() {
     connect(sus_refresh_songs_button_, &QPushButton::clicked, this, [this]() {
         status_label_->setText("状态: 正在刷新曲库缓存...");
         psh::SusLoader::RefreshSongsCache();
-        QTimer::singleShot(1000, this,
+        QTimer::singleShot(std::chrono::seconds{1}, this,
                            [this]() { status_label_->setText("就绪"); });
     });
 
@@ -524,9 +524,9 @@ void MainWindow::OnImgShowChanged(bool checked) {
 PlayConfig MainWindow::GetPlayConfig() const {
     PlayConfig pc{};
     pc.hold_cnt = 6;
-    pc.check_loop_delay_ms = 1000 / sample_freq_spin_->value();
-    pc.cv_hit_delay_ms = cv_hit_delay_spin_->value();
-    pc.sus_hit_delay_ms = sus_hit_delay_spin_->value();
+    pc.check_loop_delay = Milliseconds{1000} / sample_freq_spin_->value();
+    pc.cv_hit_delay = Milliseconds{cv_hit_delay_spin_->value()};
+    pc.sus_hit_delay = Milliseconds{sus_hit_delay_spin_->value()};
     pc.speed_factor = GetCurrentSpeedFactor();
     pc.sus_mode = sus_mode_checkbox_->isChecked();
     pc.auto_hit_delay = auto_hit_delay_checkbox_->isChecked();

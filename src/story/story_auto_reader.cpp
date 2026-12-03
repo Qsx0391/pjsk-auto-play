@@ -19,7 +19,7 @@ namespace {
 using namespace std::chrono;
 const std::vector<SceneId> kStoryLists{
     SceneId::StoryChoosing1, SceneId::StoryChoosing2};
-constexpr int kNavigationTimeoutMs = 15000;
+constexpr auto kNavigationTimeout = 15s;
 constexpr auto kButtonRetryInterval = 1s;
 constexpr auto kButtonTimeout = 30s;
 
@@ -80,14 +80,14 @@ bool StoryAutoReader::Swipe(cv::Point from, cv::Point to) {
     if (!InterruptibleWait(run_flag_)) {
         return false;
     }
-    constexpr int kSwipeDurationMs = 400;
+    constexpr auto kSwipeDuration = 400ms;
     auto executor = touch_.CreateExecutor();
     if (!executor.Start()) {
         throw std::runtime_error("Could not start the story list swipe");
     }
-    executor.SetBaseTime(GetCurrentTimeMs());
-    executor.TouchSlide(0, from, to, kSwipeDurationMs, 20);
-    executor.Shutdown(!InterruptibleWait(run_flag_, kSwipeDurationMs));
+    executor.SetBaseTime(Now());
+    executor.TouchSlide(0ms, from, to, kSwipeDuration, 20ms);
+    executor.Shutdown(!InterruptibleWait(run_flag_, kSwipeDuration));
     return InterruptibleWait(run_flag_);
 }
 
@@ -99,11 +99,11 @@ void StoryAutoReader::Tap(const Scene& scene, SceneItem button) {
 }
 
 std::shared_ptr<const Scene> StoryAutoReader::WaitForScene(
-    const std::vector<SceneId>& scenes, int timeout_ms) {
+    const std::vector<SceneId>& scenes, Milliseconds timeout) {
     SceneStability stability([this] { return !InterruptibleWait(run_flag_); });
     return stability.WaitForMatch(
         scenes, [this] { return frame_ = screen_.GetFrame().img; },
-        milliseconds(timeout_ms));
+        timeout);
 }
 
 bool StoryAutoReader::Navigate(const Scene& source, SceneItem button) {
@@ -136,7 +136,7 @@ bool StoryAutoReader::OpenStory(const Scene& list) {
 
     auto scroll = [&](cv::Point from, cv::Point to) -> std::optional<bool> {
         const cv::Mat before = frame_(list_region).clone();
-        if (!Swipe(from, to) || !InterruptibleWait(run_flag_, 450)) {
+        if (!Swipe(from, to) || !InterruptibleWait(run_flag_, 450ms)) {
             return std::nullopt;
         }
         frame_ = screen_.GetFrame().img;
@@ -173,11 +173,11 @@ bool StoryAutoReader::OpenStory(const Scene& list) {
                     return false;
                 }
                 touch_.TouchTap({center_x, y});
-                if (!InterruptibleWait(run_flag_, 500)) {
+                if (!InterruptibleWait(run_flag_, 500ms)) {
                     return false;
                 }
                 const auto scene = WaitForScene(
-                    {SceneId::StoryConfirm, list.id}, kNavigationTimeoutMs);
+                    {SceneId::StoryConfirm, list.id}, kNavigationTimeout);
                 if (!scene) {
                     if (!InterruptibleWait(run_flag_)) {
                         return false;
@@ -200,7 +200,7 @@ bool StoryAutoReader::OpenStory(const Scene& list) {
 
 bool StoryAutoReader::ConfirmStory(const Scene& confirmation) {
     Tap(confirmation, SceneItem::ContinuousReading);
-    if (!InterruptibleWait(run_flag_, 200)) {
+    if (!InterruptibleWait(run_flag_, 200ms)) {
         return false;
     }
     Tap(confirmation, SceneItem::Confirm);
@@ -214,7 +214,7 @@ bool StoryAutoReader::ReadStory(bool retry_confirmation) {
     auto next_retry = steady_clock::now() + kButtonRetryInterval;
     SceneStability stability;
     // Allow the confirmation dialog and its transition to clear before tapping.
-    for (bool running = InterruptibleWait(run_flag_, 1000); running; running = InterruptibleWait(run_flag_, 100)) {
+    for (bool running = InterruptibleWait(run_flag_, 1000ms); running; running = InterruptibleWait(run_flag_, 100ms)) {
         frame_ = screen_.GetFrame().img;
         auto scene = Scenes::MatchScene(
             {SceneId::StoryReward, SceneId::StoryChoosing1,
@@ -265,7 +265,7 @@ void StoryAutoReader::ReadStories() {
     const std::vector<SceneId> scenes{
         SceneId::StoryReward, SceneId::StoryConfirm, SceneId::StoryChoosing1,
         SceneId::StoryChoosing2, SceneId::EventChoosing, SceneId::StoryReading};
-    int recognition_timeout = 5000;
+    Milliseconds recognition_timeout = 5s;
     std::uint64_t completed_rounds = 0;
     while (InterruptibleWait(run_flag_)) {
         const auto scene = WaitForScene(scenes, recognition_timeout);
@@ -275,7 +275,7 @@ void StoryAutoReader::ReadStories() {
             }
             return;
         }
-        recognition_timeout = kNavigationTimeoutMs;
+        recognition_timeout = kNavigationTimeout;
         bool opened = true;
         bool retry_confirmation = false;
         switch (scene->id) {
@@ -301,7 +301,7 @@ void StoryAutoReader::ReadStories() {
         }
         const auto returned = WaitForScene(
             {SceneId::StoryChoosing1, SceneId::StoryChoosing2, SceneId::EventChoosing},
-            kNavigationTimeoutMs);
+            kNavigationTimeout);
         if (!returned ||
             (IsStoryList(returned->id) && !Navigate(*returned, SceneItem::Exit))) {
             return;

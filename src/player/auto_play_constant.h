@@ -3,6 +3,8 @@
 #ifndef PSH_PLAYER_AUTO_PLAY_CONSTANT_H_
 #define PSH_PLAYER_AUTO_PLAY_CONSTANT_H_
 
+#include "common/time_utils.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -17,10 +19,10 @@ inline const cv::Vec3b kLateColorBgr{136, 85, 255};
 
 inline constexpr int kClearFramesToRearm = 2;
 inline constexpr int kRequiredJudgments = 3;
-inline constexpr int kJudgmentTimeoutMs = 3000;
-inline constexpr int kCorrectionStepMs = 3;
-inline constexpr int kMaxCorrectionMs = 60;
-inline constexpr int kSusSampleIntervalMs = 16;
+inline constexpr Milliseconds kJudgmentTimeout{3000};
+inline constexpr Milliseconds kCorrectionStep{3};
+inline constexpr Milliseconds kMaxCorrection{60};
+inline constexpr Milliseconds kSusSampleInterval{16};
 } // namespace hit_delay
 
 enum class NoteColor { Blue, Green, Red, Yellow, Count };
@@ -38,16 +40,16 @@ constexpr int kTapColorDelta  = 6;
 constexpr int kHoldColorDelta = 20;
 
 constexpr int kSlideMoveDY		   = -200;
-constexpr int kSlideDurationMs	   = 30;
-constexpr int kSlideStepDelayMs	   = 1;
-constexpr int kSlideDelayMs		   = -20;
-constexpr int kHoldEndSlideDelayMs = -40;
-constexpr int kTapDurationMs	   = 20;
-constexpr int kHoldDelayMs		   = -60;
+constexpr Milliseconds kSlideDuration{30};
+constexpr Milliseconds kSlideStepDelay{1};
+constexpr Milliseconds kSlideDelay{-20};
+constexpr Milliseconds kHoldEndSlideDelay{-40};
+constexpr Milliseconds kTapDuration{20};
+constexpr Milliseconds kHoldDelay{-60};
 
-constexpr int64_t kMinLoopWaitTimeMs = 1;
-constexpr int64_t kMainLoopDelayMs   = 200;
-constexpr int64_t kDisplayDelayMs    = 1000 / 60;
+constexpr Milliseconds kMinLoopWaitTime{1};
+constexpr Milliseconds kMainLoopDelay{200};
+constexpr Milliseconds kDisplayDelay{1000 / 60};
 
 constexpr double kSongNameScale = 2.0;
 
@@ -89,7 +91,7 @@ inline const std::array<cv::Vec3b, static_cast<int>(SongStatus::Count)> kSongSta
 inline const std::string kWindowName = "Screen Show";
 
 constexpr float kMaxLaneSpeed       = 0.1f; // lane / ms
-constexpr int   kHoldStepMs         = 500;
+constexpr Milliseconds   kHoldStep{500};
 constexpr float kLaneCoverThreshold = 0.5f;
 // clang-format on
 

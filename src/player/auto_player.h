@@ -29,9 +29,9 @@ namespace psh {
 // clang-format off
 struct PlayConfig {
     int hold_cnt             = 6;
-    int check_loop_delay_ms  = kDisplayDelayMs;
-    int cv_hit_delay_ms      = -40;
-    int sus_hit_delay_ms     = -30;
+    Milliseconds check_loop_delay = kDisplayDelay;
+    Milliseconds cv_hit_delay{-40};
+    Milliseconds sus_hit_delay{-30};
     SpeedFactor speed_factor = SpeedFactor::kSpeed11x;
     SongDifficulty max_diff  = SongDifficulty::kHard;
     bool sus_mode            = false;
@@ -68,7 +68,7 @@ private:
 
     void StartHoldTouch(TouchExecutor &executor, HorizontalSegment hit_line) const;
     void ExecuteTouch(TouchExecutor &executor, const Note &note,
-                      int hit_delay_ms) const;
+                      Milliseconds hit_delay, TimePoint base_time) const;
 
     void UpdateFrame();
 

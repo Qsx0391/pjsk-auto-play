@@ -3,6 +3,8 @@
 #ifndef PSH_PLAYER_NOTE_TIME_ESTIMATOR_H_
 #define PSH_PLAYER_NOTE_TIME_ESTIMATOR_H_
 
+#include "common/time_utils.h"
+
 namespace psh {
 
 enum class SpeedFactor {
@@ -14,7 +16,7 @@ enum class SpeedFactor {
 class NoteTimeEstimator {
 public:
     explicit NoteTimeEstimator(SpeedFactor speed_factor);
-    int EstimateHitTime(int track_row, int hit_line_row) const;
+    Milliseconds EstimateHitTime(int track_row, int hit_line_row) const;
 
 private:
     const int* delays_;

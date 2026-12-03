@@ -3,6 +3,8 @@
 #ifndef PSH_PLAYER_NOTE_FINDER_H_
 #define PSH_PLAYER_NOTE_FINDER_H_
 
+#include "common/time_utils.h"
+
 #include <vector>
 #include <qstring.h>
 
@@ -23,7 +25,7 @@ struct Note {
     NoteColor color;
     cv::Rect box;
     cv::Point hit_pos;
-    int64_t hit_time_ms;
+    TimePoint hit_time{};
     int hit_width;
 
     bool IsHold() const { return hold != HoldType::None; }
@@ -44,7 +46,7 @@ public:
         const Frame& frame);
     HorizontalSegment GetHitLine() const { return hit_line_; }
     int GetNoteEntryY() const { return note_entry_y_; }
-    int EstimateHitTimeFromTrackRow(int row) const;
+    Milliseconds EstimateHitTimeFromTrackRow(int row) const;
     cv::Mat GetTrackImg(const cv::Mat& img) const;
 
 private:

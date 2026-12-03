@@ -5,8 +5,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include "common/time_utils.h"
-
 namespace {
 
 double CubicSpline(double slope_0, double slope_1, double t) {
@@ -22,7 +20,7 @@ int Lerp(int a, int b, double t) { return static_cast<int>(a + (b - a) * t); };
 
 namespace psh {
 
-void TouchTaskStream::AddTask(int64_t execute_time_ms, TouchAction action,
+void TouchTaskStream::AddTask(Milliseconds offset, TouchAction action,
                               cv::Point pos) {
     if (tasks_.empty()) {
         if (action == TouchAction::Up || action == TouchAction::Move) {
@@ -36,42 +34,43 @@ void TouchTaskStream::AddTask(int64_t execute_time_ms, TouchAction action,
             throw std::runtime_error("Invalid touch action sequence");
         }
     }
-    tasks_.push_back(TouchTask{action, pos, MsToNs(execute_time_ms)});
+    tasks_.push_back(TouchTask{action, pos, offset});
 }
 
-void TouchTaskStream::AddTap(int64_t execute_time_ms, cv::Point pos,
-                             int duration_ms) {
-    AddTask(execute_time_ms, TouchAction::Down, pos);
-    AddTask(execute_time_ms + duration_ms, TouchAction::Up, {});
+void TouchTaskStream::AddTap(Milliseconds offset, cv::Point pos,
+                             Milliseconds duration) {
+    AddTask(offset, TouchAction::Down, pos);
+    AddTask(offset + duration, TouchAction::Up, {});
 }
 
-void TouchTaskStream::AddSlide(int64_t execute_time_ms, cv::Point from,
-                               cv::Point to, int duration_ms, int step_delay_ms,
+void TouchTaskStream::AddSlide(Milliseconds offset, cv::Point from,
+                               cv::Point to, Milliseconds duration,
+                               Milliseconds step_delay,
                                double slope_in, double slope_out,
                                bool touch_down, bool touch_up) {
     if (touch_down) {
-        AddTask(execute_time_ms, TouchAction::Down, from);
+        AddTask(offset, TouchAction::Down, from);
     }
-    for (int64_t cur_duration = step_delay_ms; cur_duration < duration_ms;
-         cur_duration += step_delay_ms) {
+    for (auto cur_duration = step_delay; cur_duration < duration;
+         cur_duration += step_delay) {
         double progress =
             CubicSpline(slope_in, slope_out,
-                        static_cast<double>(cur_duration) / duration_ms);
+                        static_cast<double>(cur_duration.count()) / duration.count());
         int cur_x = static_cast<int>(Lerp(from.x, to.x, progress));
         int cur_y = static_cast<int>(Lerp(from.y, to.y, progress));
-        AddTask(execute_time_ms + cur_duration, TouchAction::Move,
+        AddTask(offset + cur_duration, TouchAction::Move,
                 cv::Point{cur_x, cur_y});
     }
     if (touch_up) {
-        AddTask(execute_time_ms + duration_ms, TouchAction::Up, {});
+        AddTask(offset + duration, TouchAction::Up, {});
     }
 }
 
 TouchExecutor::~TouchExecutor() { Shutdown(true); }
 
-void TouchExecutor::SetBaseTime(int64_t base_time_ms) {
+void TouchExecutor::SetBaseTime(TimePoint base_time) {
     std::lock_guard<std::mutex> lock(mutex_);
-    base_time_ns_ = MsToNs(base_time_ms);
+    base_time_ = base_time;
     cv_.notify_one();
 }
 
@@ -123,8 +122,8 @@ void TouchExecutor::Execute(std::unique_ptr<TouchTaskStream> task_stream) {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     bool notify = touch_tasks_.empty() ||
-                  task_stream->GetCurrent().execute_time_ns <
-                      touch_tasks_.top()->GetCurrent().execute_time_ns;
+                  task_stream->GetCurrent().offset <
+                      touch_tasks_.top()->GetCurrent().offset;
     touch_tasks_.push(std::move(task_stream));
     if (notify) {
         cv_.notify_all();
@@ -139,28 +138,29 @@ void TouchExecutor::Execute(TouchTaskStream &&task_stream) {
     Execute(std::make_unique<TouchTaskStream>(std::move(task_stream)));
 }
 
-void TouchExecutor::TouchTap(int64_t execute_time_ms, cv::Point pos,
-                             int duration_ms) {
+void TouchExecutor::TouchTap(Milliseconds offset, cv::Point pos,
+                             Milliseconds duration) {
     auto task_stream = std::make_unique<TouchTaskStream>();
-    task_stream->AddTap(execute_time_ms, pos, duration_ms);
+    task_stream->AddTap(offset, pos, duration);
     Execute(std::move(task_stream));
 }
 
-void TouchExecutor::TouchSlide(int64_t execute_time_ms, cv::Point from,
-                               cv::Point to, int duration_ms, int step_delay_ms,
+void TouchExecutor::TouchSlide(Milliseconds offset, cv::Point from,
+                               cv::Point to, Milliseconds duration,
+                               Milliseconds step_delay,
                                double slope_in, double slope_out) {
     auto task_stream = std::make_unique<TouchTaskStream>();
-    task_stream->AddSlide(execute_time_ms, from, to, duration_ms, step_delay_ms,
+    task_stream->AddSlide(offset, from, to, duration, step_delay,
                           slope_in, slope_out);
     Execute(std::move(task_stream));
 }
 
-int64_t TouchExecutor::GetExecuteTime(const TouchTaskStream &task) const {
-    return base_time_ns_ + task.GetCurrent().execute_time_ns;
+TimePoint TouchExecutor::GetExecuteTime(const TouchTaskStream &task) const {
+    return base_time_ + task.GetCurrent().offset;
 }
 
 void TouchExecutor::ProcessTouch(TouchTaskStream &task_stream,
-                                 int64_t cur_time_ns) {
+                                 SteadyClock::time_point now) {
     do {
         const auto &curr = task_stream.GetCurrent();
         switch (curr.action) {
@@ -187,7 +187,7 @@ void TouchExecutor::ProcessTouch(TouchTaskStream &task_stream,
         }
         task_stream.Next();
     } while (task_stream.HasNext() &&
-             cur_time_ns >= GetExecuteTime(task_stream));
+             now >= GetExecuteTime(task_stream));
 }
 
 void TouchExecutor::ProcessTouchTasksLoop() {
@@ -202,16 +202,16 @@ void TouchExecutor::ProcessTouchTasksLoop() {
             continue;
         }
 
-        const int64_t execute_time_ns = GetExecuteTime(*touch_tasks_.top());
-        const int64_t cur_time_ns = GetCurrentTimeNs();
-        if (execute_time_ns > cur_time_ns) {
-            cv_.wait_for(lock, std::chrono::nanoseconds(execute_time_ns - cur_time_ns));
+        const auto deadline = GetExecuteTime(*touch_tasks_.top());
+        const auto now = SteadyClock::now();
+        if (deadline > now) {
+            cv_.wait_until(lock, deadline);
             continue;
         }
 
         auto task_stream = touch_tasks_.top();
         touch_tasks_.pop();
-        ProcessTouch(*task_stream, cur_time_ns);
+        ProcessTouch(*task_stream, now);
         if (task_stream->HasNext()) {
             touch_tasks_.push(std::move(task_stream));
         }
@@ -294,10 +294,10 @@ void TouchController::TouchMove(int slot, cv::Point pos) {
                   pos.y);
 }
 
-void TouchController::TouchTap(cv::Point pos, int duration_ms) {
+void TouchController::TouchTap(cv::Point pos, Milliseconds duration) {
     int slot = TouchDown(pos);
     if (slot != -1) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(duration_ms));
+        std::this_thread::sleep_for(duration);
         TouchUp(slot);
     }
 }

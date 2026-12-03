@@ -3,22 +3,21 @@
 #ifndef PSH_COMMON_INTERRUPTIBLE_WAIT_H_
 #define PSH_COMMON_INTERRUPTIBLE_WAIT_H_
 
+#include "common/time_utils.h"
+
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <cstdint>
 #include <thread>
 
 namespace psh {
 
 // 中断条件成立时提前返回 false。
 template <typename ShouldInterrupt>
-bool InterruptibleWaitUntil(std::chrono::steady_clock::time_point deadline,
+bool InterruptibleWaitUntil(SteadyClock::time_point deadline,
                             const ShouldInterrupt& should_interrupt) {
-    using namespace std::chrono;
     using namespace std::chrono_literals;
     while (!should_interrupt()) {
-        const auto now = steady_clock::now();
+        const auto now = SteadyClock::now();
         if (now >= deadline) {
             return true;
         }
@@ -27,10 +26,11 @@ bool InterruptibleWaitUntil(std::chrono::steady_clock::time_point deadline,
     return false;
 }
 
-// timeout_ms <= 0 时只检查运行标志。
-inline bool InterruptibleWait(const std::atomic_bool& running, int64_t timeout_ms = 0) {
+// 时长小于或等于零时只检查运行标志。
+inline bool InterruptibleWait(const std::atomic_bool& running,
+                              Milliseconds timeout = {}) {
     return InterruptibleWaitUntil(
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms),
+        SteadyClock::now() + timeout,
         [&] { return !running.load(std::memory_order_acquire); });
 }
 

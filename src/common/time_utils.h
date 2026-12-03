@@ -3,13 +3,18 @@
 #ifndef PSH_COMMON_TIME_UTILS_H_
 #define PSH_COMMON_TIME_UTILS_H_
 
-#include <cstdint>
+#include <chrono>
 
 namespace psh {
 
-int64_t GetCurrentTimeMs();
-int64_t GetCurrentTimeNs();
-inline int64_t MsToNs(int64_t ms) { return ms * 1'000'000; }
+using Milliseconds = std::chrono::milliseconds;
+using SteadyClock = std::chrono::steady_clock;
+// Preserve the millisecond resolution used by gameplay timestamps.
+using TimePoint = std::chrono::time_point<SteadyClock, Milliseconds>;
+
+inline TimePoint Now() {
+    return std::chrono::time_point_cast<Milliseconds>(SteadyClock::now());
+}
 
 } // namespace psh
 

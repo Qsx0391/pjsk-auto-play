@@ -148,9 +148,9 @@ namespace psh {
 NoteTimeEstimator::NoteTimeEstimator(SpeedFactor speed_factor)
     : delays_(GetDelays(speed_factor)) {}
 
-int NoteTimeEstimator::EstimateHitTime(int track_row, int hit_line_row) const {
+Milliseconds NoteTimeEstimator::EstimateHitTime(int track_row, int hit_line_row) const {
     const int sample_y = std::clamp(track_row, 0, hit_line_row) * kJudgmentLineY / hit_line_row;
-    return delays_[std::max(sample_y, kFirstSampleY) - kFirstSampleY];
+    return Milliseconds{delays_[std::max(sample_y, kFirstSampleY) - kFirstSampleY]};
 }
 
 } // namespace psh

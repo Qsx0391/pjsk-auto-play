@@ -14,14 +14,14 @@ public:
     explicit NoteTracker(int entry_lower_y) : entry_lower_y_(entry_lower_y) {}
 
     std::vector<Note> Update(
-        int64_t frame_time_ms,
+        TimePoint frame_time,
         const std::vector<std::pair<NoteColor, std::vector<Note>>>& observations,
-        int hit_delay_ms, int poll_interval_ms);
+        Milliseconds hit_delay, Milliseconds poll_interval);
 
 private:
     struct Track {
         Note note;
-        int64_t last_seen_ms;
+        TimePoint last_seen;
         int count = 1;
         bool submitted = false;
     };

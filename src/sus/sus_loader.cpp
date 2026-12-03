@@ -19,8 +19,11 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QEventLoop>
+#include <chrono>
+
 #include <QDateTime>
 #include <QTimer>
+
 #include <MikuMikuWorld/SusParser.h>
 
 #include "common/command.h"
@@ -583,7 +586,7 @@ QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url) const {
                 reply->abort();
             }
         });
-        timer.start(10000);
+        timer.start(std::chrono::seconds{10});
         loop.exec();
         timer.stop();
         const QVariant http_status_var =

@@ -3,6 +3,8 @@
 #ifndef PSH_STORY_STORY_AUTO_READER_H_
 #define PSH_STORY_STORY_AUTO_READER_H_
 
+#include "common/time_utils.h"
+
 #include <atomic>
 #include <thread>
 
@@ -35,7 +37,7 @@ private:
     bool Swipe(cv::Point from, cv::Point to);
     void Tap(const Scene& scene, SceneItem button);
     std::shared_ptr<const Scene> WaitForScene(
-        const std::vector<SceneId>& scenes, int timeout_ms);
+        const std::vector<SceneId>& scenes, Milliseconds timeout);
     bool Navigate(const Scene& source, SceneItem button);
     bool OpenStory(const Scene& list);
     bool ConfirmStory(const Scene& confirmation);

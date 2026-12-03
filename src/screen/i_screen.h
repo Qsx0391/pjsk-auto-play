@@ -3,6 +3,8 @@
 #ifndef PSH_SCREEN_I_SCREEN_H_
 #define PSH_SCREEN_I_SCREEN_H_
 
+#include "common/time_utils.h"
+
 #include <atomic>
 #include <mutex>
 
@@ -12,11 +14,11 @@ namespace psh {
 
 struct Frame {
     cv::Mat img;
-    int64_t capture_time_ms;
+    TimePoint capture_time{};
 
-    Frame() : capture_time_ms(0) {}
-    Frame(cv::Mat image, int64_t time_ms)
-        : img(std::move(image)), capture_time_ms(time_ms) {}
+    Frame() = default;
+    Frame(cv::Mat image, TimePoint time)
+        : img(std::move(image)), capture_time(time) {}
     Frame(const Frame&) = default;
     Frame(Frame&&) = default;
     Frame& operator=(const Frame&) = default;
@@ -30,7 +32,7 @@ public:
     virtual ~IScreen() = default;
 
     Frame GetFrame();
-    Frame GetFrame(int max_interval_ms);
+    Frame GetFrame(Milliseconds max_interval);
 
     virtual cv::Mat Capture() = 0;
     virtual int GetDisplayWidth() = 0;

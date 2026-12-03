@@ -3,6 +3,8 @@
 #ifndef PSH_TOUCH_I_TOUCH_H_
 #define PSH_TOUCH_I_TOUCH_H_
 
+#include "common/time_utils.h"
+
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -22,7 +24,7 @@ enum class TouchAction { Down, Up, Move };
 struct TouchTask {
     TouchAction action;
     cv::Point pos;
-    int64_t execute_time_ns;
+    Milliseconds offset;
 };
 
 class ITouch {
@@ -49,10 +51,12 @@ public:
     bool Empty() const { return tasks_.empty(); }
     const TouchTask& GetCurrent() const { return tasks_[cur_index_]; }
 
-    void AddTask(int64_t execute_time_ms, TouchAction action, cv::Point pos);
-    void AddTap(int64_t execute_time_ms, cv::Point pos, int duration_ms = 20);
-    void AddSlide(int64_t execute_time_ms, cv::Point from, cv::Point to,
-                  int duration_ms = 100, int step_delay_ms = 5,
+    void AddTask(Milliseconds offset, TouchAction action, cv::Point pos);
+    void AddTap(Milliseconds offset, cv::Point pos,
+                Milliseconds duration = Milliseconds{20});
+    void AddSlide(Milliseconds offset, cv::Point from, cv::Point to,
+                  Milliseconds duration = Milliseconds{100},
+                  Milliseconds step_delay = Milliseconds{5},
                   double slope_in = 1, double slope_out = 1,
                   bool touch_down = true, bool touch_up = true);
 
@@ -71,7 +75,8 @@ class TouchExecutor {
 public:
     virtual ~TouchExecutor();
 
-    void SetBaseTime(int64_t base_time_ms);
+    // All queued offsets are relative to the current base time.
+    void SetBaseTime(TimePoint base_time);
 
     bool Start();
     void Shutdown(bool force);
@@ -81,9 +86,11 @@ public:
     void Execute(const TouchTaskStream& task_stream);
     void Execute(TouchTaskStream&& task_stream);
 
-    void TouchTap(int64_t execute_time_ms, cv::Point pos, int duration_ms = 20);
-    void TouchSlide(int64_t execute_time_ms, cv::Point from, cv::Point to,
-                    int duration_ms = 100, int step_delay_ms = 5,
+    void TouchTap(Milliseconds offset, cv::Point pos,
+                  Milliseconds duration = Milliseconds{20});
+    void TouchSlide(Milliseconds offset, cv::Point from, cv::Point to,
+                    Milliseconds duration = Milliseconds{100},
+                    Milliseconds step_delay = Milliseconds{5},
                     double slope_in = 1, double slope_out = 1);
 
 private:
@@ -94,8 +101,8 @@ private:
     static const int kRun = 2;
 
     TouchExecutor(TouchController& touch) : touch_(touch) {}
-    int64_t GetExecuteTime(const TouchTaskStream& task) const;
-    void ProcessTouch(TouchTaskStream& task_stream, int64_t cur_time_ns);
+    TimePoint GetExecuteTime(const TouchTaskStream& task) const;
+    void ProcessTouch(TouchTaskStream& task_stream, SteadyClock::time_point now);
     void ProcessTouchTasksLoop();
 
     TouchController& touch_;
@@ -103,8 +110,8 @@ private:
     struct TouchTaskStreamComp {
         bool operator()(const std::shared_ptr<TouchTaskStream>& lhs,
                         const std::shared_ptr<TouchTaskStream>& rhs) const {
-            return lhs->GetCurrent().execute_time_ns >
-                   rhs->GetCurrent().execute_time_ns;
+            return lhs->GetCurrent().offset >
+                   rhs->GetCurrent().offset;
         }
     };
 
@@ -119,7 +126,7 @@ private:
     std::thread touch_thread_;
     std::unordered_set<int> slots_;
 
-    int64_t base_time_ns_ = 0;
+    TimePoint base_time_{};
 };
 
 class TouchController {
@@ -130,7 +137,7 @@ public:
     int TouchDown(cv::Point pos);
     void TouchUp(int slot);
     void TouchMove(int slot, cv::Point pos);
-    void TouchTap(cv::Point pos, int duration_ms = 20);
+    void TouchTap(cv::Point pos, Milliseconds duration = Milliseconds{20});
 
     TouchExecutor CreateExecutor();
 

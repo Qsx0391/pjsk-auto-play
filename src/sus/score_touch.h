@@ -1,19 +1,23 @@
+#pragma once
+
 #include <vector>
 
 #include <MikuMikuWorld/NoteTypes.h>
 #include <MikuMikuWorld/Score.h>
 
+#include "common/time_utils.h"
+
 namespace psh {
 
 struct NoteTouch {
-    int delay_ms;
+    Milliseconds offset{};
     float lane;
     bool friction;
     MikuMikuWorld::FlickType flick;
 };
 
 struct HoldStepTouch {
-    int delay_ms;
+    Milliseconds offset{};
     float lane;
 };
 

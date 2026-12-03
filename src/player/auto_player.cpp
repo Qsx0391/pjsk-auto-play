@@ -31,10 +31,10 @@ using namespace psh;
 
 class HitDelayCalibration {
 public:
-    HitDelayCalibration(const char* mode, int base_delay_ms, cv::Point judgment_point)
-        : mode_(mode), base_delay_ms_(base_delay_ms), judgment_point_(judgment_point) {}
+    HitDelayCalibration(const char* mode, Milliseconds base_delay, cv::Point judgment_point)
+        : mode_(mode), base_delay_(base_delay), judgment_point_(judgment_point) {}
 
-    int Update(const Frame& frame) {
+    Milliseconds Update(const Frame& frame) {
         const Judgment judgment = ReadJudgment(frame.img);
         if (judgment == Judgment::None) {
             // Require two clear frames to rearm the same color.
@@ -46,10 +46,10 @@ public:
             clear_frames_ = 0;
             if (judgment != visible_judgment_) {
                 visible_judgment_ = judgment;
-                ObserveJudgment(judgment, frame.capture_time_ms);
+                ObserveJudgment(judgment, frame.capture_time);
             }
         }
-        return base_delay_ms_ + correction_ms_;
+        return base_delay_ + correction_;
     }
 
 private:
@@ -72,39 +72,39 @@ private:
         return Judgment::None;
     }
 
-    void ObserveJudgment(Judgment judgment, int64_t capture_time_ms) {
+    void ObserveJudgment(Judgment judgment, TimePoint capture_time) {
         if (judgment != last_judgment_ ||
-            capture_time_ms - last_judgment_time_ms_ >= hit_delay::kJudgmentTimeoutMs) {
+            capture_time - last_judgment_time_ >= hit_delay::kJudgmentTimeout) {
             streak_ = 0;
         }
         last_judgment_ = judgment;
-        last_judgment_time_ms_ = capture_time_ms;
+        last_judgment_time_ = capture_time;
         if (++streak_ < hit_delay::kRequiredJudgments) {
             return;
         }
 
         streak_ = 0;
         const bool fast = judgment == Judgment::Fast;
-        const int step_ms = fast ? hit_delay::kCorrectionStepMs
-                                 : -hit_delay::kCorrectionStepMs;
-        const int next_correction_ms = std::clamp(
-            correction_ms_ + step_ms,
-            -hit_delay::kMaxCorrectionMs, hit_delay::kMaxCorrectionMs);
-        if (next_correction_ms != correction_ms_) {
-            correction_ms_ = next_correction_ms;
+        const auto step = fast ? hit_delay::kCorrectionStep
+                                 : -hit_delay::kCorrectionStep;
+        const auto next_correction = std::clamp(
+            correction_ + step,
+            -hit_delay::kMaxCorrection, hit_delay::kMaxCorrection);
+        if (next_correction != correction_) {
+            correction_ = next_correction;
             spdlog::info("{} hit delay: {} x{}, correction {:+d} ms, delay {} ms",
                          mode_, fast ? "FAST" : "LATE", hit_delay::kRequiredJudgments,
-                         correction_ms_, base_delay_ms_ + correction_ms_);
+                         correction_.count(), (base_delay_ + correction_).count());
         }
     }
 
     const char* mode_;
-    int base_delay_ms_;
+    Milliseconds base_delay_;
     cv::Point judgment_point_;
-    int correction_ms_ = 0;
+    Milliseconds correction_{};
     Judgment visible_judgment_ = Judgment::None;
     Judgment last_judgment_ = Judgment::None;
-    int64_t last_judgment_time_ms_ = 0;
+    TimePoint last_judgment_time_{};
     int clear_frames_ = 0;
     int streak_ = 0;
 };
@@ -116,38 +116,38 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
     for (const auto& note : score_touch.notes) {
         cv::Point pos = hit_line.PosOf(note.lane / kLaneCount);
         if (note.flick == MMW::FlickType::None) {
-            executor.TouchTap(note.delay_ms, pos, kTapDurationMs);
+            executor.TouchTap(note.offset, pos, kTapDuration);
         } else {
-            executor.TouchSlide(note.delay_ms + kSlideDelayMs, pos,
+            executor.TouchSlide(note.offset + kSlideDelay, pos,
                                 pos + cv::Point{0, kSlideMoveDY},
-                                kSlideDurationMs, kSlideStepDelayMs, 1.0, 1.0);
+                                kSlideDuration, kSlideStepDelay, 1.0, 1.0);
         }
     }
     for (const auto& hold : score_touch.holds) {
         TouchTaskStream tasks;
         if (hold.start.flick == MMW::FlickType::None) {
-            tasks.AddTask(hold.start.delay_ms, TouchAction::Down,
+            tasks.AddTask(hold.start.offset, TouchAction::Down,
                           hit_line.PosOf(hold.start.lane / kLaneCount));
         } else {
-            tasks.AddSlide(hold.start.delay_ms + kSlideDelayMs,
+            tasks.AddSlide(hold.start.offset + kSlideDelay,
                            hit_line.PosOf(hold.start.lane / kLaneCount) -
                                cv::Point{0, kSlideMoveDY},
                            hit_line.PosOf(hold.start.lane / kLaneCount),
-                           kSlideDurationMs, kSlideStepDelayMs, 1.0, 1.0, true,
+                           kSlideDuration, kSlideStepDelay, 1.0, 1.0, true,
                            false);
         }
         for (const auto& step : hold.steps) {
-            tasks.AddTask(step.delay_ms, TouchAction::Move,
+            tasks.AddTask(step.offset, TouchAction::Move,
                           hit_line.PosOf(step.lane / kLaneCount));
         }
         if (hold.end.flick == MMW::FlickType::None) {
-            tasks.AddTask(hold.end.delay_ms, TouchAction::Up, {});
+            tasks.AddTask(hold.end.offset, TouchAction::Up, {});
         } else {
-            tasks.AddSlide(hold.end.delay_ms + kHoldEndSlideDelayMs,
+            tasks.AddSlide(hold.end.offset + kHoldEndSlideDelay,
                            hit_line.PosOf(hold.end.lane / kLaneCount),
                            hit_line.PosOf(hold.end.lane / kLaneCount) +
                                cv::Point{0, kSlideMoveDY},
-                           kSlideDurationMs, kSlideStepDelayMs, 1.0, 1.0, false,
+                           kSlideDuration, kSlideStepDelay, 1.0, 1.0, false,
                            true);
         }
         executor.Execute(std::move(tasks));
@@ -157,6 +157,8 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
 } // namespace
 
 namespace psh {
+
+using namespace std::chrono_literals;
 
 AutoPlayer::AutoPlayer(TouchController& touch, IScreen& screen,
                        PlayMode mode, const PlayConfig& play_config, QObject* parent)
@@ -191,7 +193,7 @@ void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
     for (int i = 0; i < n; ++i) {
         cv::Point pos = hold_ranges[i].PosOf(0.5);
         TouchTaskStream task_stream;
-        task_stream.AddTask(0, TouchAction::Down, pos);
+        task_stream.AddTask(0ms, TouchAction::Down, pos);
         executor.Execute(std::move(task_stream));
     }
 }
@@ -201,28 +203,27 @@ void AutoPlayer::UpdateFrame() {
 }
 
 void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
-                              int hit_delay_ms) const {
-    const auto earliest = GetCurrentTimeMs() - (note.IsHoldEnd() ? kHoldDelayMs : 0);
-    const auto real_hit_time = std::max(note.hit_time_ms + hit_delay_ms,
-                                        earliest);
+                              Milliseconds hit_delay, TimePoint base_time) const {
+    const auto earliest = Now() - (note.IsHoldEnd() ? kHoldDelay : 0ms);
+    const auto hit_offset = std::max(note.hit_time + hit_delay, earliest) - base_time;
     if (note.IsHoldEnd() && note.is_slide) {
         TouchTaskStream task_stream;
-        task_stream.AddTask(real_hit_time + kHoldDelayMs, TouchAction::Down,
+        task_stream.AddTask(hit_offset + kHoldDelay, TouchAction::Down,
                             note.hit_pos);
-        task_stream.AddSlide(real_hit_time + kHoldEndSlideDelayMs, note.hit_pos,
+        task_stream.AddSlide(hit_offset + kHoldEndSlideDelay, note.hit_pos,
                              note.hit_pos + cv::Point{0, kSlideMoveDY},
-                             kSlideDurationMs, kSlideStepDelayMs, 1.0, 1.0,
+                             kSlideDuration, kSlideStepDelay, 1.0, 1.0,
                              false, true);
         executor.Execute(task_stream);
     } else if (note.is_slide) {
-        executor.TouchSlide(real_hit_time, note.hit_pos,
+        executor.TouchSlide(hit_offset, note.hit_pos,
                             note.hit_pos + cv::Point{0, kSlideMoveDY},
-                            kSlideDurationMs, kSlideStepDelayMs, 1.0, 1.0);
+                            kSlideDuration, kSlideStepDelay, 1.0, 1.0);
     } else if (note.IsHoldEnd()) {
-        executor.TouchTap(real_hit_time + kHoldDelayMs, note.hit_pos,
-                          -kHoldDelayMs);
+        executor.TouchTap(hit_offset + kHoldDelay, note.hit_pos,
+                          -kHoldDelay);
     } else {
-        executor.TouchTap(real_hit_time, note.hit_pos, kTapDurationMs);
+        executor.TouchTap(hit_offset, note.hit_pos, kTapDuration);
     }
 }
 
@@ -236,7 +237,6 @@ void AutoPlayer::MainLoop() {
             spdlog::info("Stop auto play");
         });
 
-        using namespace std::chrono_literals;
         const auto running = [this] { return InterruptibleWait(run_flag_); };
 
         std::vector<SceneId> candidates;
@@ -401,7 +401,6 @@ void AutoPlayer::MainLoop() {
 }
 
 bool AutoPlayer::PlayScene(const Scene& scene) {
-    using namespace std::chrono_literals;
     const auto running = [this] { return InterruptibleWait(run_flag_); };
     const auto capture = [this] {
         UpdateFrame();
@@ -471,10 +470,10 @@ public:
         if (counter_ < 0) {
             return false;
         }
-        if (frame.capture_time_ms - last_check_time_ < 200) {
+        if (frame.capture_time - last_check_time_ < kMainLoopDelay) {
             return true;
         }
-        last_check_time_ = frame.capture_time_ms;
+        last_check_time_ = frame.capture_time;
 
         if (ColorSimilar(color, kDeadColor, 10)) {
             QMetaObject::invokeMethod(
@@ -507,7 +506,7 @@ public:
 
 private:
     cv::Point pos_;
-    int64_t last_check_time_ = 0;
+    TimePoint last_check_time_{};
     int counter_ = 0;
 };
 
@@ -520,6 +519,8 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
 
     try {
         TouchExecutor executor = touch_.CreateExecutor();
+        const auto base_time = Now();
+        executor.SetBaseTime(base_time);
         executor.Start();
         NoteTimeEstimator estimator(pc_.speed_factor);
         NoteFinder finder(estimator, scene);
@@ -529,34 +530,33 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
         NoteTracker tracker(finder.GetNoteEntryY());
         const auto judgment_point = pc_.auto_hit_delay
             ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
-        HitDelayCalibration calibration("CV", pc_.cv_hit_delay_ms, judgment_point);
+        HitDelayCalibration calibration("CV", pc_.cv_hit_delay, judgment_point);
 
-        int64_t check_time_ms = GetCurrentTimeMs();
+        auto check_time = base_time;
         while (run_flag_.load(std::memory_order_acquire)) {
-            int64_t cur_time_ms = GetCurrentTimeMs();
-            if (cur_time_ms >= check_time_ms) {
+            const auto now = Now();
+            if (now >= check_time) {
                 UpdateFrame();
 
                 if (!stop_checker.Check(frame_)) {
                     return;
                 }
 
-                const int hit_delay_ms = pc_.auto_hit_delay
-                    ? calibration.Update(frame_) : pc_.cv_hit_delay_ms;
+                const Milliseconds hit_delay = pc_.auto_hit_delay
+                    ? calibration.Update(frame_) : pc_.cv_hit_delay;
                 auto found = finder.FindAllNotes(frame_);
-                for (const auto& note : tracker.Update(frame_.capture_time_ms, found,
-                                                       hit_delay_ms,
-                                                       pc_.check_loop_delay_ms)) {
-                    ExecuteTouch(executor, note, hit_delay_ms);
+                for (const auto& note : tracker.Update(frame_.capture_time, found,
+                                                       hit_delay,
+                                                       pc_.check_loop_delay)) {
+                    ExecuteTouch(executor, note, hit_delay, base_time);
                 }
-                check_time_ms = cur_time_ms +
+                check_time = now +
                     (DisplayManager::UpdateDisplay(frame_.img, touch_, found)
-                         ? kDisplayDelayMs : pc_.check_loop_delay_ms);
+                         ? kDisplayDelay : pc_.check_loop_delay);
             }
 
-            cur_time_ms = GetCurrentTimeMs();
             auto wait_time =
-                std::max(kMinLoopWaitTimeMs, check_time_ms - cur_time_ms);
+                std::max(kMinLoopWaitTime, check_time - Now());
             InterruptibleWait(run_flag_, wait_time);
         }
     } catch (const std::exception& e) {
@@ -584,14 +584,14 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
 
         FillExecutorByScoreTouch(executor, score_touch, hit_line);
 
-        int first_note_ms = INT_MAX;
+        auto first_note_offset = Milliseconds::max();
         for (const auto& note : score_touch.notes) {
-            first_note_ms = std::min(first_note_ms, note.delay_ms);
+            first_note_offset = std::min(first_note_offset, note.offset);
         }
         for (const auto& hold : score_touch.holds) {
-            first_note_ms = std::min(first_note_ms, hold.start.delay_ms);
+            first_note_offset = std::min(first_note_offset, hold.start.offset);
         }
-        if (first_note_ms == INT_MAX) {
+        if (first_note_offset == Milliseconds::max()) {
             spdlog::warn("No valid tap notes in the score");
             return;
         }
@@ -599,10 +599,10 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         UpdateFrame();
         cv::Mat track_img = finder.GetTrackImg(frame_.img);
 
-        int64_t start_time_ms = -1;
+        TimePoint start_time;
         // 提前足够量探测首个 note，避免 SetBaseTime/Start 时已经晚于首个键
-        int max_delay_ms = std::max(0, -pc_.sus_hit_delay_ms) +
-                           pc_.check_loop_delay_ms * 6;
+        const auto max_delay = std::max(0ms, -pc_.sus_hit_delay) +
+                               pc_.check_loop_delay * 6;
         while (true) {
             if (!run_flag_.load(std::memory_order_acquire)) {
                 return;
@@ -626,46 +626,46 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
             }
 
             if (max_y != -1) {
-                int delay_ms = finder.EstimateHitTimeFromTrackRow(max_y);
-                if (delay_ms <= max_delay_ms) {
-                    start_time_ms = frame_.capture_time_ms + delay_ms;
+                const auto delay = finder.EstimateHitTimeFromTrackRow(max_y);
+                if (delay <= max_delay) {
+                    start_time = frame_.capture_time + delay;
                     break;
                 }
             }
 
             DisplayManager::UpdateDisplay(frame_.img, touch_, {});
-            InterruptibleWait(run_flag_, pc_.check_loop_delay_ms);
+            InterruptibleWait(run_flag_, pc_.check_loop_delay);
         }
 
-        const int64_t chart_start_time_ms = start_time_ms - first_note_ms;
-        executor.SetBaseTime(chart_start_time_ms + pc_.sus_hit_delay_ms);
+        const auto chart_start_time = start_time - first_note_offset;
+        executor.SetBaseTime(chart_start_time + pc_.sus_hit_delay);
         executor.Start();
 
         StopChecker stop_checker(scene.GetPoint(SceneItem::Hp));
         const auto judgment_point = pc_.auto_hit_delay
             ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
-        HitDelayCalibration calibration("SUS", pc_.sus_hit_delay_ms, judgment_point);
-        int applied_delay_ms = pc_.sus_hit_delay_ms;
+        HitDelayCalibration calibration("SUS", pc_.sus_hit_delay, judgment_point);
+        auto applied_delay = pc_.sus_hit_delay;
         while (run_flag_.load(std::memory_order_acquire)) {
             UpdateFrame();
             if (!stop_checker.Check(frame_)) {
                 return;
             }
             if (pc_.auto_hit_delay) {
-                const int delay_ms = calibration.Update(frame_);
-                if (delay_ms != applied_delay_ms) {
-                    executor.SetBaseTime(chart_start_time_ms + delay_ms);
-                    applied_delay_ms = delay_ms;
+                const auto delay = calibration.Update(frame_);
+                if (delay != applied_delay) {
+                    executor.SetBaseTime(chart_start_time + delay);
+                    applied_delay = delay;
                 }
             }
-            int64_t wait_ms =
+            auto wait =
                 DisplayManager::UpdateDisplay(frame_.img, touch_, {})
-                    ? kDisplayDelayMs
-                    : 200;
+                    ? kDisplayDelay
+                    : kMainLoopDelay;
             if (pc_.auto_hit_delay) {
-                wait_ms = std::min<int64_t>(wait_ms, hit_delay::kSusSampleIntervalMs);
+                wait = std::min(wait, hit_delay::kSusSampleInterval);
             }
-            InterruptibleWait(run_flag_, wait_ms);
+            InterruptibleWait(run_flag_, wait);
         }
     } catch (const std::exception& e) {
         spdlog::error("SusPlay error: {}", e.what());
