@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QByteArray>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -57,36 +58,46 @@ void SusLoader::LoadSusByName(const QString& song_name,
     load_thread.detach();
 }
 
-void SusLoader::LoadSusByImg(const cv::Mat& song_name_img,
-                             const QString& difficulty, bool force_download,
-                             bool exact_match) {
+std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusByImg(
+    const cv::Mat& song_name_img, const QString& difficulty, bool force_download,
+    bool exact_match, std::optional<DifficultyLevels> observed_levels) {
     auto& inst = Instance();
     if (inst.is_loading_.exchange(true)) {
         spdlog::warn("SusLoader: load already in progress, ignoring request");
-        return;
+        return {};
     }
+    std::promise<std::shared_ptr<SusResult>> promise;
+    auto result = promise.get_future().share();
     emit inst.LoadStarted();
-    std::thread load_thread([&inst, song_name_img, difficulty, force_download,
-                             exact_match]() {
+    std::thread load_thread([&inst, song_name_img, difficulty, force_download, exact_match,
+                             observed_levels = std::move(observed_levels),
+                             promise = std::move(promise)]() mutable {
         Finalizer guard([&inst]() { inst.is_loading_.store(false); });
         {
             std::lock_guard<std::mutex> lk(inst.sus_mutex_);
             inst.sus_.reset();
         }
-        const QString song_name = psh::ExtractSongNameFromImage(song_name_img);
-        if (song_name.isEmpty()) {
-            spdlog::error("SusLoader: OCR failed to extract song name");
-            return;
+        std::shared_ptr<SusResult> sus;
+        if (observed_levels && observed_levels->isEmpty()) {
+            spdlog::warn("SusLoader: no multiplayer levels available to verify song");
+        } else {
+            const QString song_name = ExtractSongNameFromImage(song_name_img);
+            if (song_name.isEmpty()) {
+                spdlog::error("SusLoader: OCR failed to extract song name");
+            } else {
+                sus = inst.LoadSusImpl(song_name, difficulty, force_download, exact_match,
+                                       observed_levels.value_or(DifficultyLevels{}));
+            }
         }
-        auto sus = inst.LoadSusImpl(song_name, difficulty, force_download,
-                                    exact_match);
         {
             std::lock_guard<std::mutex> lk(inst.sus_mutex_);
             inst.sus_ = sus;
         }
+        promise.set_value(sus);
         emit inst.LoadFinished();
     });
     load_thread.detach();
+    return result;
 }
 
 SusLoader& SusLoader::Instance() {
@@ -98,8 +109,6 @@ void SusLoader::RefreshSongsCache() {
     auto& inst = Instance();
     std::thread th([&inst]() {
         inst.GetSongs(true);
-        spdlog::info("SusLoader: songs cache refreshed, count={}",
-                     static_cast<int>(inst.songs_.size()));
     });
     th.detach();
 }
@@ -111,21 +120,23 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::GetSus() {
 }
 
 void SusLoader::GetSongs(bool force_refresh) {
-    if (!force_refresh && !songs_.empty()) {
-        return;
-    }
-    // 非强制刷新时，仅尝试加载本地缓存；不自动从远端获取
     if (!force_refresh) {
-        LoadSongsCache();
+        std::lock_guard lock(songs_mutex_);
+        if (songs_.empty()) {
+            LoadSongsCache();
+        }
         return;
     }
 
-    // 强制刷新：从远端获取并写入缓存
-    std::vector<SongInfo> fetched = FetchSongsFromRemote();
-    songs_ = std::move(fetched);
-    if (!songs_.empty()) {
-        SaveSongsCache();
+    auto fetched = FetchSongsFromRemote();
+    if (fetched.empty()) {
+        spdlog::warn("SusLoader: failed to refresh songs cache");
+        return;
     }
+    std::lock_guard lock(songs_mutex_);
+    songs_ = std::move(fetched);
+    SaveSongsCache();
+    spdlog::info("SusLoader: songs cache refreshed, count={}", songs_.size());
 }
 
 QString SusLoader::SongsCacheFilePath() {
@@ -182,6 +193,13 @@ bool SusLoader::LoadSongsCache() {
                 if (!d.isEmpty()) info.difficulties.push_back(d);
             }
         }
+        const auto levels = s.value(QStringLiteral("levels")).toObject();
+        for (auto it = levels.constBegin(); it != levels.constEnd(); ++it) {
+            const int level = it.value().toInt();
+            if (level > 0) {
+                info.levels.insert(it.key(), level);
+            }
+        }
         if (info.id != 0 && !info.title.isEmpty()) {
             parsed.push_back(std::move(info));
         }
@@ -193,7 +211,7 @@ bool SusLoader::LoadSongsCache() {
 void SusLoader::SaveSongsCache() {
     const QString file_path = SongsCacheFilePath();
     QDir().mkpath(QFileInfo(file_path).path());
-    QFile file(file_path);
+    QSaveFile file(file_path);
     if (!file.open(QIODevice::WriteOnly)) {
         return;
     }
@@ -207,6 +225,13 @@ void SusLoader::SaveSongsCache() {
             for (const auto& d : s.difficulties) diffs.push_back(d);
             o.insert(QStringLiteral("difficulties"), diffs);
         }
+        if (!s.levels.isEmpty()) {
+            QJsonObject levels;
+            for (auto it = s.levels.constBegin(); it != s.levels.constEnd(); ++it) {
+                levels.insert(it.key(), it.value());
+            }
+            o.insert(QStringLiteral("levels"), levels);
+        }
         arr.push_back(o);
     }
     QJsonObject root;
@@ -215,8 +240,10 @@ void SusLoader::SaveSongsCache() {
                 QDateTime::currentSecsSinceEpoch());
     root.insert(QStringLiteral("count"), static_cast<int>(songs_.size()));
     const QJsonDocument doc(root);
-    file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
+    const auto data = doc.toJson(QJsonDocument::Indented);
+    if (file.write(data) != data.size() || !file.commit()) {
+        spdlog::warn("SusLoader: failed to save songs cache");
+    }
 }
 
 std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
@@ -233,20 +260,20 @@ std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
     }
 
     QHash<int, std::vector<QString>> diffs_map;
-    {
-        QJsonParseError err2{};
-        const QJsonDocument diffs_doc =
-            QJsonDocument::fromJson(diffs_data, &err2);
-        if (err2.error == QJsonParseError::NoError && diffs_doc.isArray()) {
-            for (const QJsonValue& v : diffs_doc.array()) {
-                const QJsonObject o = v.toObject();
-                const int music_id = o.value(QStringLiteral("musicId")).toInt();
-                const QString diff =
-                    o.value(QStringLiteral("musicDifficulty")).toString();
-                if (music_id <= 0 || diff.isEmpty()) continue;
-                auto& vec = diffs_map[music_id];
-                vec.push_back(diff);
-            }
+    QHash<int, DifficultyLevels> levels_map;
+    const auto diffs_doc = QJsonDocument::fromJson(diffs_data);
+    if (!diffs_doc.isArray() || diffs_doc.array().isEmpty()) {
+        return result;
+    }
+    for (const auto& value : diffs_doc.array()) {
+        const auto entry = value.toObject();
+        const int music_id = entry.value(QStringLiteral("musicId")).toInt();
+        const auto diff = entry.value(QStringLiteral("musicDifficulty")).toString();
+        if (music_id <= 0 || diff.isEmpty()) continue;
+        diffs_map[music_id].push_back(diff);
+        const int level = entry.value(QStringLiteral("playLevel")).toInt();
+        if (level > 0) {
+            levels_map[music_id].insert(diff, level);
         }
     }
 
@@ -260,6 +287,7 @@ std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
         if (info.id != 0 && !info.title.isEmpty()) {
             if (diffs_map.contains(info.id))
                 info.difficulties = diffs_map.value(info.id);
+            info.levels = levels_map.value(info.id);
             result.push_back(std::move(info));
         }
     }
@@ -363,7 +391,11 @@ double SusLoader::CalculateSimilarity(const QString& query,
 std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
     const QString& song_name, bool exact_match) {
     GetSongs(false);
-    std::vector<SongInfo> songs = songs_;
+    std::vector<SongInfo> songs;
+    {
+        std::lock_guard lock(songs_mutex_);
+        songs = songs_;
+    }
     std::vector<std::pair<SongInfo, double>> scored;
 
     if (exact_match) {
@@ -413,7 +445,7 @@ std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
 
 std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
     const QString& song_name, const QString& difficulty, bool force_download,
-    bool exact_match) {
+    bool exact_match, const DifficultyLevels& observed_levels) {
     // 搜索歌曲
     auto matches = SearchSongByName(song_name, exact_match);
     if (!exact_match) {
@@ -442,7 +474,23 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
         return nullptr;
     }
 
-    QString song_info_str = selected.title + " [" + difficulty + "]";
+    for (auto it = observed_levels.constBegin(); it != observed_levels.constEnd(); ++it) {
+        const int expected = selected.levels.value(it.key());
+        if (expected <= 0) {
+            spdlog::warn("SusLoader: missing {} play level for {}; refresh the songs cache",
+                         it.key().toStdString(), selected.title.toStdString());
+            return nullptr;
+        }
+        if (expected != it.value()) {
+            spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
+                         selected.title.toStdString(), it.key().toStdString(), expected, it.value());
+            return nullptr;
+        }
+    }
+    if (!observed_levels.isEmpty()) {
+        spdlog::info("SusLoader: verified {} against {} multiplayer levels",
+                     selected.title.toStdString(), observed_levels.size());
+    }
 
     // 若不强制下载，则先看文件是否已存在
     if (!force_download) {

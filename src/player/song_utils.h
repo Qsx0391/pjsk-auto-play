@@ -3,6 +3,7 @@
 #ifndef PSH_PLAYER_SONG_UTILS_H_
 #define PSH_PLAYER_SONG_UTILS_H_
 
+#include <array>
 #include <vector>
 #include <optional>
 
@@ -16,6 +17,18 @@ namespace psh {
 cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area);
 
 std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img);
+
+using MultiSongLevels = std::array<std::optional<int>, static_cast<int>(SongDifficulty::Count)>;
+// Indexed by SongDifficulty. Missing or unreadable levels are nullopt.
+MultiSongLevels ReadMultiSongLevels(const cv::Mat& img);
+
+inline constexpr std::array kMultiDifficultyButtons{
+    SceneItem::Easy, SceneItem::Normal, SceneItem::Hard,
+    SceneItem::Expert, SceneItem::Master,
+};
+
+std::optional<SongDifficulty> SelectMultiDifficultyByLevel(
+    const MultiSongLevels& levels, int max_level);
 
 SongDifficulty SelectMultiDifficulty(const cv::Mat& img,
                                      SongDifficulty max_diff);

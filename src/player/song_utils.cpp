@@ -4,8 +4,54 @@
 
 #include "scene/scenes.h"
 #include "common/cv_utils.h"
+#include "ocr/ocr_utils.h"
 
 namespace psh {
+namespace {
+
+bool HasDifficultyBadge(const cv::Mat& image, cv::Point center, const cv::Vec3b& color) {
+    // Sample the upper rim and compare hue so the selected badge can be lighter.
+    const cv::Rect rim(center.x - 3, center.y - 36, 7, 11);
+    if ((rim & cv::Rect(0, 0, image.cols, image.rows)) != rim) {
+        return false;
+    }
+
+    cv::Mat hsv, expected_hsv;
+    cv::cvtColor(image(rim), hsv, cv::COLOR_BGR2HSV);
+    cv::cvtColor(cv::Mat(1, 1, CV_8UC3, cv::Scalar(color[0], color[1], color[2])),
+                 expected_hsv, cv::COLOR_BGR2HSV);
+    const int expected_hue = expected_hsv.at<cv::Vec3b>(0, 0)[0];
+    int matches = 0;
+    for (const auto& pixel : cv::Mat_<cv::Vec3b>(hsv)) {
+        const int hue_delta = std::abs(pixel[0] - expected_hue);
+        if (std::min(hue_delta, 180 - hue_delta) <= 5 && pixel[1] >= 55 && pixel[2] >= 150) {
+            ++matches;
+        }
+    }
+    return matches >= 5;
+}
+
+cv::Mat PrepareLevelImage(const cv::Mat& image, cv::Point center) {
+    // Stay inside the badge rim while leaving room for both digits.
+    const cv::Rect digits(center.x - 24, center.y - 17, 48, 34);
+    if ((digits & cv::Rect(0, 0, image.cols, image.rows)) != digits) {
+        return {};
+    }
+
+    cv::Mat binary;
+    cv::cvtColor(image(digits), binary, cv::COLOR_BGR2GRAY);
+    cv::threshold(binary, binary, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+    // Tesseract expects dark text on a light background.
+    const cv::Rect background(12, 0, 24, 3);
+    if (cv::countNonZero(binary(background)) < background.area() / 2) {
+        cv::bitwise_not(binary, binary);
+    }
+    cv::resize(binary, binary, cv::Size(), 3, 3, cv::INTER_LINEAR);
+    cv::copyMakeBorder(binary, binary, 24, 24, 24, 24, cv::BORDER_CONSTANT, cv::Scalar(255));
+    return binary;
+}
+
+} // namespace
 
 cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area) {
     std::vector<cv::Point2f> dstPts = {
@@ -70,6 +116,52 @@ std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img) {
             static_cast<SongStatus>(best - kSongStatusColors.begin()));
     }
     return res;
+}
+
+MultiSongLevels ReadMultiSongLevels(const cv::Mat& img) {
+    MultiSongLevels levels{};
+    if (img.empty() || img.type() != CV_8UC3) {
+        return levels;
+    }
+    const auto scene = Scenes::GetScene(SceneId::MultiSongConfirm);
+    if (!scene->Check(img)) {
+        return levels;
+    }
+
+    std::vector<cv::Mat> crops(kMultiDifficultyButtons.size());
+    bool has_crop = false;
+    for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
+        const auto center = scene->GetButton(kMultiDifficultyButtons[i]);
+        if (HasDifficultyBadge(img, center, kDifficultyColors[i])) {
+            crops[i] = PrepareLevelImage(img, center);
+            has_crop |= !crops[i].empty();
+        }
+    }
+    if (!has_crop) {
+        return levels;
+    }
+
+    const auto numbers = ExtractNumbersFromImages(crops);
+    for (std::size_t i = 0; i < numbers.size(); ++i) {
+        if (numbers[i] && *numbers[i] >= 1 && *numbers[i] <= 99) {
+            levels[i] = numbers[i];
+        }
+    }
+    return levels;
+}
+
+std::optional<SongDifficulty> SelectMultiDifficultyByLevel(
+    const MultiSongLevels& levels, int max_level) {
+    std::optional<SongDifficulty> selected;
+    int best_level = 0;
+    for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
+        const auto level = levels[i];
+        if (level && *level > 0 && *level <= max_level && *level >= best_level) {
+            best_level = *level;
+            selected = static_cast<SongDifficulty>(i);
+        }
+    }
+    return selected;
 }
 
 SongDifficulty SelectMultiDifficulty(const cv::Mat& img,

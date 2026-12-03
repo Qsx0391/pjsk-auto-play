@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <stdexcept>
 
 #include <spdlog/spdlog.h>
@@ -33,7 +34,7 @@ StoryAutoReader::StoryAutoReader(TouchController &touch, IScreen &screen)
 
 StoryAutoReader::~StoryAutoReader() { Stop(); }
 
-bool StoryAutoReader::Start() {
+bool StoryAutoReader::Start(int loop_count) {
     if (run_flag_.load(std::memory_order_acquire)) {
         spdlog::info("Auto read already running");
         return false;
@@ -42,6 +43,7 @@ bool StoryAutoReader::Start() {
         worker_.join();
     }
 
+    SetLoopCount(loop_count);
     run_flag_.store(true, std::memory_order_release);
     try {
         worker_ = std::thread(&StoryAutoReader::MainLoop, this);
@@ -264,6 +266,7 @@ void StoryAutoReader::ReadStories() {
         SceneId::StoryReward, SceneId::StoryConfirm, SceneId::StoryChoosing1,
         SceneId::StoryChoosing2, SceneId::EventChoosing, SceneId::StoryReading};
     int recognition_timeout = 5000;
+    std::uint64_t completed_rounds = 0;
     while (InterruptibleWait(run_flag_)) {
         const auto scene = WaitForScene(scenes, recognition_timeout);
         if (!scene) {
@@ -305,6 +308,12 @@ void StoryAutoReader::ReadStories() {
         }
         if (!opened) {
             spdlog::warn("Auto read found no readable story in the current event");
+            return;
+        }
+        ++completed_rounds;
+        if (const int limit = loop_count_.load(std::memory_order_relaxed);
+            limit > 0 && completed_rounds >= static_cast<std::uint64_t>(limit)) {
+            spdlog::info("Auto read completed {} rounds", completed_rounds);
             return;
         }
     }

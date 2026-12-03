@@ -19,6 +19,7 @@
 #include "touch/i_touch.h"
 #include "screen/i_screen.h"
 #include "scene/scenes.h"
+#include "sus/sus_loader.h"
 #include "player/auto_play_constant.h"
 #include "player/note_time_estimator.h"
 #include "player/note_sample.h"
@@ -36,6 +37,9 @@ struct PlayConfig {
     bool sus_mode            = false;
     bool auto_hit_delay      = false;
     bool auto_select         = false;
+    std::optional<int> max_level;
+    int loop_count = 0;
+    SceneItem multi_song_choice_button = SceneItem::Random;
 };
 // clang-format on
 
@@ -51,6 +55,7 @@ public:
 
     bool Start();
     void Stop();
+    void SetLoopCount(int count) { loop_count_.store(count, std::memory_order_relaxed); }
 
 signals:
     void playStopped();
@@ -71,12 +76,14 @@ private:
     std::atomic_bool run_flag_{false};
 
     Frame frame_;
+    std::optional<std::shared_future<std::shared_ptr<SusLoader::SusResult>>> multi_sus_request_;
 
     IScreen &screen_;
     TouchController &touch_;
 
     const PlayMode mode_;
     const PlayConfig pc_;
+    std::atomic_int loop_count_;
 };
 
 } // namespace psh

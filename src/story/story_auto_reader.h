@@ -23,8 +23,9 @@ public:
     StoryAutoReader(TouchController &touch, IScreen &screen);
     virtual ~StoryAutoReader();
 
-    bool Start();
+    bool Start(int loop_count = 0);
     void Stop();
+    void SetLoopCount(int count) { loop_count_.store(count, std::memory_order_relaxed); }
 
 signals:
     void stopped();
@@ -42,6 +43,7 @@ private:
     void ReadStories();
 
     std::atomic_bool run_flag_{false};
+    std::atomic_int loop_count_{0};
     std::thread worker_;
 
     TouchController& touch_;

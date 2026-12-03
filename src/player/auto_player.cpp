@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <utility>
 
 #include <spdlog/spdlog.h>
 
@@ -158,7 +160,8 @@ namespace psh {
 
 AutoPlayer::AutoPlayer(TouchController& touch, IScreen& screen,
                        PlayMode mode, const PlayConfig& play_config, QObject* parent)
-    : QObject(parent), screen_(screen), touch_(touch), mode_(mode), pc_(play_config) {}
+    : QObject(parent), screen_(screen), touch_(touch), mode_(mode), pc_(play_config),
+      loop_count_(play_config.loop_count) {}
 
 AutoPlayer::~AutoPlayer() { Stop(); }
 
@@ -225,6 +228,7 @@ void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
 
 void AutoPlayer::MainLoop() {
     try {
+        multi_sus_request_.reset();
         spdlog::info("Start auto play");
         Finalizer finalizer([this]() {
             run_flag_.store(false, std::memory_order_release);
@@ -253,6 +257,7 @@ void AutoPlayer::MainLoop() {
             break;
         }
 
+        std::uint64_t completed_rounds = 0;
         while (running()) {
             const auto capture = [this] {
                 UpdateFrame();
@@ -269,6 +274,12 @@ void AutoPlayer::MainLoop() {
                 case SceneId::SoloSongPlaying:
                 case SceneId::MultiSongPlaying:
                     if (!PlayScene(*scene)) {
+                        return;
+                    }
+                    ++completed_rounds;
+                    if (const int limit = loop_count_.load(std::memory_order_relaxed);
+                        limit > 0 && completed_rounds >= static_cast<std::uint64_t>(limit)) {
+                        spdlog::info("Auto play completed {} rounds", completed_rounds);
                         return;
                     }
                     continue;
@@ -288,7 +299,7 @@ void AutoPlayer::MainLoop() {
                     button = SceneItem::Veteran;
                     break;
                 case SceneId::MultiSongChoosing:
-                    button = SceneItem::Random;
+                    button = pc_.multi_song_choice_button;
                     break;
                 case SceneId::SoloSongConfirm:
                 case SceneId::ChallengeSongConfirm:
@@ -306,28 +317,55 @@ void AutoPlayer::MainLoop() {
                     }
                     break;
                 case SceneId::MultiSongConfirm: {
-                    const auto diff = pc_.auto_select
-                                          ? SelectMultiDifficulty(frame_.img, pc_.max_diff)
-                                          : pc_.max_diff;
-                    const auto index = static_cast<int>(diff);
-                    const auto& diff_str = kDifficultyStrs[index];
-                    if (pc_.sus_mode) {
-                        const auto song_name_img = GetSongNameImg(
-                            frame_.img, scene->GetArea(SceneItem::SongName));
-                        SusLoader::LoadSusByImg(song_name_img, diff_str);
+                    MultiSongLevels recognized{};
+                    if (pc_.max_level || pc_.sus_mode) {
+                        recognized = ReadMultiSongLevels(frame_.img);
                     }
-                    constexpr SceneItem difficulty_buttons[] = {
-                        SceneItem::Easy, SceneItem::Normal, SceneItem::Hard,
-                        SceneItem::Expert, SceneItem::Master,
-                    };
+
+                    std::optional<SongDifficulty> selected = pc_.max_diff;
+                    if (pc_.max_level) {
+                        selected = SelectMultiDifficultyByLevel(recognized, *pc_.max_level);
+                        if (!selected) {
+                            spdlog::warn("No recognized difficulty at or below level {}; using Hard",
+                                         *pc_.max_level);
+                        }
+                    } else if (pc_.auto_select) {
+                        selected = SelectMultiDifficulty(frame_.img, pc_.max_diff);
+                    }
+                    if (selected && static_cast<std::size_t>(*selected) >= kMultiDifficultyButtons.size()) {
+                        spdlog::warn("No button for multiplayer difficulty {}; using Hard",
+                                     kDifficultyStrs[static_cast<std::size_t>(*selected)].toStdString());
+                        selected.reset();
+                    }
+
+                    const auto index = static_cast<std::size_t>(selected.value_or(SongDifficulty::kHard));
+                    if (pc_.max_level && selected) {
+                        spdlog::info("Selected {} level {} (maximum {})",
+                                     kDifficultyStrs[index].toStdString(),
+                                     *recognized[index], *pc_.max_level);
+                    }
+                    if (pc_.sus_mode) {
+                        // Keep this round tied to its own request, even when it must use CV.
+                        multi_sus_request_.emplace();
+                        if (selected && recognized[index]) {
+                            const auto song_name_img = GetSongNameImg(
+                                frame_.img, scene->GetArea(SceneItem::SongName));
+                            SusLoader::DifficultyLevels observed;
+                            for (std::size_t i = 0; i < recognized.size(); ++i) {
+                                if (recognized[i]) {
+                                    observed.insert(kDifficultyStrs[i], *recognized[i]);
+                                }
+                            }
+                            multi_sus_request_ = SusLoader::LoadSusByImg(
+                                song_name_img, kDifficultyStrs[index], false, false, std::move(observed));
+                        }
+                    }
                     capture();
                     if (interrupted() || !scene->Check(frame_.img)) {
                         break;
                     }
-                    if (static_cast<std::size_t>(index) >= std::size(difficulty_buttons)) {
-                        spdlog::warn("No multiplayer difficulty button for {}", diff_str.toStdString());
-                    } else if (running()) {
-                        touch_.TouchTap(scene->GetButton(difficulty_buttons[index]));
+                    if (running()) {
+                        touch_.TouchTap(scene->GetButton(kMultiDifficultyButtons[index]));
                     }
                     if (WaitForSceneExit(*scene, capture, run_flag_, interrupted, {}, 1s, 0)
                         == SceneExit::Left) {
@@ -365,12 +403,25 @@ void AutoPlayer::MainLoop() {
 bool AutoPlayer::PlayScene(const Scene& scene) {
     using namespace std::chrono_literals;
     const auto running = [this] { return InterruptibleWait(run_flag_); };
-    const auto sus = pc_.sus_mode ? SusLoader::GetSus() : nullptr;
+    const auto capture = [this] {
+        UpdateFrame();
+        return frame_.img;
+    };
+    std::shared_ptr<SusLoader::SusResult> sus;
+    auto request = std::exchange(multi_sus_request_, std::nullopt);
+    if (pc_.sus_mode && scene.id == SceneId::MultiSongPlaying &&
+        (request || mode_ == PlayMode::kMulti)) {
+        if (request && request->valid() && request->wait_for(0s) == std::future_status::ready) {
+            sus = request->get();
+        }
+    } else if (pc_.sus_mode) {
+        sus = SusLoader::GetSus();
+    }
     if (sus) {
         SusPlayLoop(sus->sus, scene);
     } else {
         if (pc_.sus_mode) {
-            spdlog::info("SUS not ready yet, use cv play");
+            spdlog::info("No usable SUS chart for this round; using CV play");
         }
         SimpleCvPlayLoop(scene);
     }
@@ -381,11 +432,7 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
     SceneStability result_stability([&] { return !running(); });
     const auto result = result_stability.WaitForMatch(
         {SceneId::MainMenu, SceneId::SoloLiveClear, SceneId::MultiLiveClear},
-        [&] {
-            UpdateFrame();
-            return frame_.img;
-        },
-        30s);
+        capture, 60s);
     if (!result) {
         if (running()) {
             spdlog::warn("Auto play timed out waiting for the live clear screen");
@@ -397,25 +444,19 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
     }
 
     const auto next = result->GetButton(SceneItem::Next);
-    const auto main_menu = Scenes::GetScene(SceneId::MainMenu);
-    const auto deadline = SceneStability::Clock::now() + 30s;
+    const auto deadline = SceneStability::Clock::now() + 60s;
     while (running()) {
         UpdateFrame();
-        if (main_menu->Check(frame_.img)) {
+        if (result_stability.WaitForMatch(
+                {SceneId::MainMenu, SceneId::LiveMenu}, capture, 2s)) {
             break;
         }
         if (SceneStability::Clock::now() >= deadline) {
             spdlog::warn("Auto play timed out returning to the main menu");
             return false;
         }
-        if (!running()) {
-            return false;
-        }
         if (!frame_.img.empty()) {
             touch_.TouchTap(next);
-        }
-        if (!InterruptibleWait(run_flag_, 1000)) {
-            return false;
         }
     }
     return running();

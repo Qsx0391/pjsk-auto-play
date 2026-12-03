@@ -1,5 +1,7 @@
 #include "ocr/ocr_utils.h"
 
+#include <memory>
+
 #include <tesseract/baseapi.h>
 extern "C" {
 #include <leptonica/allheaders.h>
@@ -61,17 +63,22 @@ Pix* CvMatToPix(const cv::Mat& mat) {
     return p;
 }
 
-std::pair<QString, int> OcrOnceWithLang(Pix* pix, const char* lang) {
-    if (!pix) return {QString(), 0};
-    tesseract::TessBaseAPI tess;
+bool InitOcr(tesseract::TessBaseAPI& tess, const char* lang) {
     QString tessdata_path = QDir::currentPath() + "/tessdata";
     if (tess.Init(tessdata_path.toLocal8Bit().constData(), lang)) {
         spdlog::error("Tesseract init failed with tessdata path: {}",
                       tessdata_path.toUtf8().constData());
-        return {QString(), 0};
+        return false;
     }
-    tess.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
     tess.SetVariable("user_defined_dpi", "300");
+    return true;
+}
+
+std::pair<QString, int> OcrOnceWithLang(Pix* pix, const char* lang) {
+    tesseract::TessBaseAPI tess;
+    if (!pix || !InitOcr(tess, lang)) return {QString(), 0};
+
+    tess.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
     tess.SetVariable("preserve_interword_spaces", "1");
     tess.SetImage(pix);
     char* outText = tess.GetUTF8Text();
@@ -125,6 +132,39 @@ QString ExtractSongNameFromImage(const cv::Mat& image) {
     spdlog::info("OCR result (JPN): {} (conf={})",
                  text_jpn.toUtf8().constData(), conf_jpn);
     return text_jpn;
+}
+
+std::vector<std::optional<int>> ExtractNumbersFromImages(const std::vector<cv::Mat>& images) {
+    constexpr int kMinConfidence = 50;
+    static const QRegularExpression digits(QStringLiteral(R"(\A[0-9]+\z)"));
+    std::vector<std::optional<int>> results(images.size());
+    tesseract::TessBaseAPI tess;
+    if (images.empty() || !InitOcr(tess, "jpn+~jpn_vert")) {
+        return results;
+    }
+
+    tess.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
+    tess.SetVariable("tessedit_char_whitelist", "0123456789");
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        const auto& image = images[i];
+        if (image.empty() || image.type() != CV_8UC1) {
+            continue;
+        }
+        tess.SetImage(image.data, image.cols, image.rows, 1, static_cast<int>(image.step));
+        const std::unique_ptr<char[]> raw(tess.GetUTF8Text());
+        if (!raw || tess.MeanTextConf() < kMinConfidence) {
+            continue;
+        }
+        const auto text = QString::fromUtf8(raw.get()).trimmed();
+        if (digits.match(text).hasMatch()) {
+            bool ok = false;
+            const int number = text.toInt(&ok);
+            if (ok) {
+                results[i] = number;
+            }
+        }
+    }
+    return results;
 }
 
 } // namespace psh

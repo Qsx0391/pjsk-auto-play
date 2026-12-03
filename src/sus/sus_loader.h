@@ -9,6 +9,9 @@
 #include <mutex>
 #include <atomic>
 #include <functional>
+#include <optional>
+
+#include <QHash>
 
 #include <QString>
 #include <QStringList>
@@ -24,10 +27,13 @@ public:
     Q_OBJECT
 
 public:
+    using DifficultyLevels = QHash<QString, int>;
+
     struct SongInfo {
         int id = 0;
         QString title;
         std::vector<QString> difficulties;
+        DifficultyLevels levels;
     };
 
     struct SusResult {
@@ -44,10 +50,10 @@ public:
                               const QString& difficulty,
                               bool force_download = false,
                               bool exact_match = false);
-    static void LoadSusByImg(const cv::Mat& song_name_img,
-                             const QString& difficulty,
-                             bool force_download = false,
-                             bool exact_match = false);
+    static std::shared_future<std::shared_ptr<SusResult>> LoadSusByImg(
+        const cv::Mat& song_name_img, const QString& difficulty,
+        bool force_download = false, bool exact_match = false,
+        std::optional<DifficultyLevels> observed_levels = std::nullopt);
     static std::shared_ptr<SusResult> GetSus();
 
     static void RefreshSongsCache();
@@ -98,12 +104,14 @@ private:
     std::shared_ptr<SusLoader::SusResult> LoadSusImpl(const QString& song_name,
                                                       const QString& difficulty,
                                                       bool force_download,
-                                                      bool exact_match);
+                                                      bool exact_match,
+                                                      const DifficultyLevels& observed_levels = {});
 
     QString MakeSafeFileName(const QString& base) const;
     QByteArray FetchUrlWithRetry(const QUrl& url) const;
 
     std::vector<SongInfo> songs_;
+    std::mutex songs_mutex_;
     std::shared_ptr<SusResult> sus_;
     std::mutex sus_mutex_;
     std::atomic<bool> is_loading_ = false;

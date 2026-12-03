@@ -86,6 +86,7 @@ private:
     QSpinBox *sample_freq_spin_;
     QComboBox *speed_factor_combo_;
     QComboBox *play_mode_combo_;
+    QSpinBox *play_loop_count_spin_;
     QCheckBox *img_show_checkbox_;
     QCheckBox *sus_mode_checkbox_;
     QCheckBox *auto_hit_delay_checkbox_;
@@ -105,10 +106,13 @@ private:
     QSpinBox *mumu_inst_spin_;
 
     // Multi play controls
+    QComboBox *multi_song_choice_combo_;
     QComboBox *multi_mode_combo_;
     QComboBox *multi_max_diff_combo_;
+    QSpinBox *multi_max_level_spin_;
 
     // Story auto reader controls
+    QSpinBox *story_loop_count_spin_;
     QPushButton *story_start_button_;
     QPushButton *story_stop_button_;
 

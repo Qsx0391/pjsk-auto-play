@@ -2,6 +2,8 @@
 #include "no_wheel_widget.h"
 #include "qt_log_sink.h"
 
+#include <limits>
+
 #include <QMessageBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -14,6 +16,7 @@
 #include <QDir>
 #include <QTextEdit>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QGroupBox>
 #include <QScrollBar>
 #include <QScrollArea>
@@ -26,6 +29,17 @@
 #include "scene/scene_editor.h"
 
 namespace {
+
+constexpr int kMultiMaxLevelModeIndex = 2;
+constexpr int kDefaultMultiMaxLevel = 30;
+
+QSpinBox* CreateLoopCountSpin(QWidget* parent) {
+    auto* spin = new psh::NoWheelWidget<QSpinBox>(parent);
+    spin->setRange(0, (std::numeric_limits<int>::max)());
+    spin->setSpecialValueText("不限");
+    spin->setKeyboardTracking(false);
+    return spin;
+}
 
 template <typename Tuple, std::size_t... I>
 void addLabelAndComboImpl(QBoxLayout* parent, Tuple&& tup,
@@ -165,10 +179,17 @@ void MainWindow::LoadSettings() {
             ? saved_speed_index
             : speed_factor_combo_->findData(static_cast<int>(pc.speed_factor)));
     play_mode_combo_->setCurrentIndex(settings.value("play/mode", 0).toInt());
+    play_loop_count_spin_->setValue(settings.value("play/loop_count", pc.loop_count).toInt());
+    story_loop_count_spin_->setValue(settings.value("story/loop_count", 0).toInt());
 
+    const int song_choice_index = multi_song_choice_combo_->findData(
+        settings.value("multi/song_choice", GetSceneItemName(SceneItem::Random)));
+    multi_song_choice_combo_->setCurrentIndex(song_choice_index >= 0 ? song_choice_index : 0);
     multi_mode_combo_->setCurrentIndex(settings.value("multi/mode", 0).toInt());
     multi_max_diff_combo_->setCurrentIndex(
         settings.value("multi/max_diff", 4).toInt());
+    multi_max_level_spin_->setValue(
+        settings.value("multi/max_level", kDefaultMultiMaxLevel).toInt());
 }
 
 void MainWindow::SaveSettings() {
@@ -184,9 +205,13 @@ void MainWindow::SaveSettings() {
     settings.setValue("play/sus_mode", sus_mode_checkbox_->isChecked());
     settings.setValue("play/auto_hit_delay", auto_hit_delay_checkbox_->isChecked());
     settings.setValue("play/mode", play_mode_combo_->currentIndex());
+    settings.setValue("play/loop_count", play_loop_count_spin_->value());
+    settings.setValue("story/loop_count", story_loop_count_spin_->value());
 
+    settings.setValue("multi/song_choice", multi_song_choice_combo_->currentData());
     settings.setValue("multi/mode", multi_mode_combo_->currentIndex());
     settings.setValue("multi/max_diff", multi_max_diff_combo_->currentIndex());
+    settings.setValue("multi/max_level", multi_max_level_spin_->value());
 }
 
 void MainWindow::SetupUi() {
@@ -251,6 +276,17 @@ void MainWindow::SetupUi() {
     play_mode_combo_ = new NoWheelWidget<QComboBox>(this);
     play_mode_combo_->addItems({"单次", "单人模式", "协力模式"});
     config_layout->addRow("游戏模式：", play_mode_combo_);
+    play_loop_count_spin_ = CreateLoopCountSpin(this);
+    config_layout->addRow("循环次数：", play_loop_count_spin_);
+    play_loop_count_spin_->setEnabled(false);
+    connect(play_mode_combo_, &QComboBox::currentIndexChanged, this, [this] {
+        play_loop_count_spin_->setEnabled(GetCurrentPlayMode() != PlayMode::kOnce);
+    });
+    connect(play_loop_count_spin_, &QSpinBox::valueChanged, this, [this](int count) {
+        if (auto_player_) {
+            auto_player_->SetLoopCount(count);
+        }
+    });
 
     auto config_checkbox_layout = new QHBoxLayout();
     sus_mode_checkbox_ = new QCheckBox("启用 SUS 模式", this);
@@ -274,15 +310,41 @@ void MainWindow::SetupUi() {
 
     // ---- 协力控制 ----
     auto multi_group = new QGroupBox("协力控制");
-    auto multi_layout = new QHBoxLayout(multi_group);
+    auto* multi_group_layout = new QVBoxLayout(multi_group);
+    auto* song_choice_layout = new QHBoxLayout;
+    multi_song_choice_combo_ = new NoWheelWidget<QComboBox>(this);
+    multi_song_choice_combo_->addItem("随机选取", GetSceneItemName(SceneItem::Random));
+    multi_song_choice_combo_->addItem("确定当前歌曲", GetSceneItemName(SceneItem::Choose));
+    addLabelAndCombo(song_choice_layout, "歌曲选择：", multi_song_choice_combo_);
+    multi_group_layout->addLayout(song_choice_layout);
+
+    auto* multi_layout = new QHBoxLayout;
+    multi_group_layout->addLayout(multi_layout);
     multi_mode_combo_ = new NoWheelWidget<QComboBox>(this);
-    multi_mode_combo_->addItems({"固定难度", "自动选择"});
+    multi_mode_combo_->addItems({"固定难度", "自动选择", "按最大等级"});
     multi_max_diff_combo_ = new NoWheelWidget<QComboBox>(this);
     multi_max_diff_combo_->addItems(
         {"Easy", "Normal", "Hard", "Expert", "Master", "Append"});
     multi_max_diff_combo_->setCurrentIndex(2);
-    addLabelAndCombo(multi_layout, "难度选择：", multi_mode_combo_,
-                     "最大难度：", multi_max_diff_combo_);
+    multi_max_level_spin_ = new NoWheelWidget<QSpinBox>(this);
+    multi_max_level_spin_->setRange(1, 99);
+    multi_max_level_spin_->setValue(kDefaultMultiMaxLevel);
+
+    addLabelAndCombo(multi_layout, "难度选择：", multi_mode_combo_);
+    auto* limit_label = new QLabel("最大难度：", this);
+    auto* limit_inputs = new QStackedWidget(this);
+    limit_inputs->addWidget(multi_max_diff_combo_);
+    limit_inputs->addWidget(multi_max_level_spin_);
+    multi_layout->addWidget(limit_label);
+    multi_layout->addWidget(limit_inputs, 1);
+    connect(multi_mode_combo_, &QComboBox::currentIndexChanged, this,
+            [this, limit_label, limit_inputs](int index) {
+                const bool by_level = index == kMultiMaxLevelModeIndex;
+                limit_label->setText(by_level ? "最大等级：" : "最大难度：");
+                limit_inputs->setCurrentWidget(by_level
+                    ? static_cast<QWidget*>(multi_max_level_spin_)
+                    : multi_max_diff_combo_);
+            });
     left_layout->addWidget(multi_group);
 
     // ---- 场景识别 ----
@@ -297,6 +359,14 @@ void MainWindow::SetupUi() {
     // ---- 自动阅读 ----
     auto story_group = new QGroupBox("自动阅读");
     auto story_layout = new QHBoxLayout(story_group);
+    story_loop_count_spin_ = CreateLoopCountSpin(this);
+    connect(story_loop_count_spin_, &QSpinBox::valueChanged, this, [this](int count) {
+        if (story_reader_) {
+            story_reader_->SetLoopCount(count);
+        }
+    });
+    story_layout->addWidget(new QLabel("循环次数：", this));
+    story_layout->addWidget(story_loop_count_spin_, 1);
     story_start_button_ = new QPushButton("开始", this);
     story_stop_button_ = new QPushButton("停止", this);
     story_stop_button_->setEnabled(false);
@@ -460,7 +530,15 @@ PlayConfig MainWindow::GetPlayConfig() const {
     pc.speed_factor = GetCurrentSpeedFactor();
     pc.sus_mode = sus_mode_checkbox_->isChecked();
     pc.auto_hit_delay = auto_hit_delay_checkbox_->isChecked();
+    pc.loop_count = play_loop_count_spin_->value();
+    pc.multi_song_choice_button =
+        multi_song_choice_combo_->currentData().toString() == GetSceneItemName(SceneItem::Choose)
+            ? SceneItem::Choose
+            : SceneItem::Random;
     pc.auto_select = multi_mode_combo_->currentIndex() == 1;
+    if (multi_mode_combo_->currentIndex() == kMultiMaxLevelModeIndex) {
+        pc.max_level = multi_max_level_spin_->value();
+    }
 
     switch (multi_max_diff_combo_->currentIndex()) {
         case 0: pc.max_diff = SongDifficulty::kEasy; break;
@@ -547,6 +625,7 @@ void MainWindow::SetPlaySettingsEnabled(bool enabled) {
         cv_hit_delay_spin_, sus_hit_delay_spin_, sample_freq_spin_,
         speed_factor_combo_, play_mode_combo_, sus_mode_checkbox_,
         auto_hit_delay_checkbox_, multi_mode_combo_, multi_max_diff_combo_,
+        multi_max_level_spin_, multi_song_choice_combo_,
     };
     for (auto* widget : settings) {
         widget->setEnabled(enabled);
@@ -615,7 +694,7 @@ void MainWindow::OnClearLogClicked() {
 void MainWindow::OnStoryStartButtonClicked() {
     try {
         InitStoryReader();
-        if (!story_reader_->Start()) {
+        if (!story_reader_->Start(story_loop_count_spin_->value())) {
             throw std::runtime_error("故事自动阅读启动失败");
         }
         // 启动成功后更新按钮状态
