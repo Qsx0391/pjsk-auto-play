@@ -240,6 +240,9 @@ TouchController::GetCurrentTouchPoints() {
 }
 
 int TouchController::TouchDown(cv::Point pos) {
+    if (pos == kUnusedSlotPos) {
+        return -1;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     if (unused_slots_.empty()) {
         spdlog::warn("No available slots for touch");
@@ -272,6 +275,9 @@ void TouchController::TouchUp(int slot) {
 }
 
 void TouchController::TouchMove(int slot, cv::Point pos) {
+    if (pos == kUnusedSlotPos) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = slot_pos_map_.find(slot);
     if (it == slot_pos_map_.end()) {

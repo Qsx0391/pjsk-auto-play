@@ -1,6 +1,10 @@
 #include "player/note_finder.h"
 
+#include <algorithm>
+#include <stdexcept>
+
 #include "common/cv_utils.h"
+#include "scene/scenes.h"
 
 namespace {
 
@@ -10,27 +14,45 @@ cv::Point CenterOf(const cv::Rect &rect) { return (rect.tl() + rect.br()) / 2; }
 
 namespace psh {
 
-NoteFinder::NoteFinder(NoteTimeEstimator &estimator,
-                       const TrackConfig &track_config)
-    : estimator_(estimator), tc_(track_config) {
-    HrLine track_upper = TrackLineOf(0);
-    HrLine track_lower = TrackLineOf(tc_.height);
-    HrLine check_upper = TrackLineOf(tc_.check_upper_y);
-    HrLine check_lower = TrackLineOf(tc_.check_lower_y);
-    hit_line_ = TrackLineOf(tc_.hit_line_y);
+NoteFinder::NoteFinder(NoteTimeEstimator& estimator, const Scene& scene)
+    : estimator_(estimator) {
+    const auto track = scene.GetArea(SceneItem::Track);
+    const auto hit = scene.GetRect(SceneItem::HitLine);
+    const int check_top = scene.GetPoint(SceneItem::NoteCheckTop).y;
+    const int check_bottom = scene.GetPoint(SceneItem::NoteCheckBottom).y;
+    note_entry_y_ = scene.GetPoint(SceneItem::NoteEntry).y;
+    hit_line_ = {{hit.x, hit.y + hit.height / 2}, hit.width};
+    const auto& corners = track.src_pts;
+    if (corners.size() != 4 || corners[0].y != corners[1].y ||
+        corners[2].y != corners[3].y || corners[0].x >= corners[1].x ||
+        corners[3].x >= corners[2].x || hit.empty() ||
+        !(0 <= corners[0].y && corners[0].y <= check_top &&
+          check_top < note_entry_y_ && note_entry_y_ <= check_bottom &&
+          check_bottom < hit_line_.pos.y && hit_line_.pos.y <= corners[3].y)) {
+        throw std::runtime_error("Invalid track geometry in scene '" + scene.name.toStdString() + "'");
+    }
+    track_top_ = {cv::Point(corners[0]), static_cast<int>(corners[1].x - corners[0].x)};
+    track_bottom_ = {cv::Point(corners[3]), static_cast<int>(corners[2].x - corners[3].x)};
+    if (std::min(track_top_.pos.x, track_bottom_.pos.x) < 0 || hit.x < 0 ||
+        std::max({track_top_.Right().x, track_bottom_.Right().x, hit.br().x}) > scene.full_img.cols ||
+        track_bottom_.pos.y > scene.full_img.rows || hit.br().y > scene.full_img.rows) {
+        throw std::runtime_error("Track exceeds screenshot bounds in scene '" +
+                                 scene.name.toStdString() + "'");
+    }
 
-    auto build_mask = [](const HrLine& upper, const HrLine& lower, cv::Rect& area, cv::Mat& mask) {
-		area = cv::Rect(lower.pos.x, upper.pos.y, lower.length,
-						lower.pos.y - upper.pos.y);
-		mask = cv::Mat::zeros(area.height, area.width, CV_8UC1);
-		std::vector<std::vector<cv::Point>> mask_pts = {
-			{upper.Left() - area.tl(), upper.Right() - area.tl(),
-			 lower.Right() - area.tl(), lower.Left() - area.tl()}};
-		cv::fillPoly(mask, mask_pts, cv::Scalar(255));
-	};
+    auto build_mask = [](const HorizontalSegment& upper, const HorizontalSegment& lower, cv::Rect& area, cv::Mat& mask) {
+        const int left = std::min(upper.Left().x, lower.Left().x);
+        const int right = std::max(upper.Right().x, lower.Right().x);
+        area = cv::Rect(left, upper.pos.y, right - left, lower.pos.y - upper.pos.y);
+        mask = cv::Mat::zeros(area.height, area.width, CV_8UC1);
+        std::vector<std::vector<cv::Point>> mask_pts = {
+            {upper.Left() - area.tl(), upper.Right() - area.tl(),
+             lower.Right() - area.tl(), lower.Left() - area.tl()}};
+        cv::fillPoly(mask, mask_pts, cv::Scalar(255));
+    };
 
-    build_mask(track_upper, track_lower, track_area_, track_mask_);
-    build_mask(check_upper, check_lower, check_area_, check_mask_);
+    build_mask(track_top_, track_bottom_, track_area_, track_mask_);
+    build_mask(TrackLineOf(check_top), TrackLineOf(check_bottom), check_area_, check_mask_);
 }
 
 std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
@@ -72,7 +94,7 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
             note.color       = color_enum;
             note.box         = box;
             note.hit_pos     = hit_line_.PosOf(line, pos);
-            note.hit_time_ms = estimator_.EstimateHitTime(pos.y) + frame.capture_time_ms;
+            note.hit_time_ms = EstimateHitTimeFromTrackRow(pos.y - track_area_.y) + frame.capture_time_ms;
             note.hit_width   = projected_width;
             note.hold        = FindHoldType(frame, color_enum, box);
             note.is_slide    = color_enum == NoteColor::Red || color_enum == NoteColor::Yellow;
@@ -101,25 +123,36 @@ HoldType NoteFinder::FindHoldType(const Frame &frame, NoteColor color,
         color == NoteColor::Yellow ? HoldColor::Yellow : HoldColor::Green;
     const cv::Vec3b &target = kHoldColors[static_cast<int>(hold_color)];
 
-    cv::Vec3b lower = frame.img.at<cv::Vec3b>(
-        CenterOf(rect) + cv::Point{0, kHoldCheckDY + rect.height / 2});
-    if (ColorSimilar(lower, target, kHoldColorDelta)) {
+    const auto center = CenterOf(rect);
+    const cv::Point offset{0, kHoldCheckDY + rect.height / 2};
+    const auto lower = center + offset;
+    if (lower.y < frame.img.rows &&
+        ColorSimilar(frame.img.at<cv::Vec3b>(lower), target, kHoldColorDelta)) {
         return HoldType::HoldEnd;
     }
 
-    cv::Vec3b upper = frame.img.at<cv::Vec3b>(
-        CenterOf(rect) - cv::Point{0, kHoldCheckDY + rect.height / 2});
-    if (ColorSimilar(upper, target, kHoldColorDelta)) {
+    const auto upper = center - offset;
+    if (upper.y >= 0 &&
+        ColorSimilar(frame.img.at<cv::Vec3b>(upper), target, kHoldColorDelta)) {
         return HoldType::HoldBegin;
     }
 
     return HoldType::None;
 }
 
-HrLine NoteFinder::TrackLineOf(int line_y) const {
-    int a =
-        (tc_.lower_len - tc_.upper_len) * (tc_.height - line_y) / tc_.height;
-    return HrLine{cv::Point{tc_.dx + a / 2, line_y}, tc_.lower_len - a};
+HorizontalSegment NoteFinder::TrackLineOf(int line_y) const {
+    const int height = track_bottom_.pos.y - track_top_.pos.y;
+    const int from_bottom = track_bottom_.pos.y - line_y;
+    const int width = track_bottom_.length -
+        (track_bottom_.length - track_top_.length) * from_bottom / height;
+    const int top_center = track_top_.pos.x + (track_top_.length + 1) / 2;
+    const int bottom_center = track_bottom_.pos.x + (track_bottom_.length + 1) / 2;
+    const int center = bottom_center + (top_center - bottom_center) * from_bottom / height;
+    return {{center - (width + 1) / 2, line_y}, width};
+}
+
+int NoteFinder::EstimateHitTimeFromTrackRow(int row) const {
+    return estimator_.EstimateHitTime(row, hit_line_.pos.y - track_area_.y);
 }
 
 } // namespace psh

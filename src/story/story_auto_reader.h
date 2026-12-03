@@ -9,6 +9,8 @@
 #include <opencv2/opencv.hpp>
 #include <QObject>
 
+#include "scene/scenes.h"
+#include "screen/i_screen.h"
 #include "touch/i_touch.h"
 
 namespace psh {
@@ -18,7 +20,7 @@ public:
     Q_OBJECT
 
 public:
-    StoryAutoReader(TouchController &touch);
+    StoryAutoReader(TouchController &touch, IScreen &screen);
     virtual ~StoryAutoReader();
 
     bool Start();
@@ -29,14 +31,22 @@ signals:
 
 private:
     void MainLoop();
-
-    inline static const cv::Point kAutoClickPoint{400, 400};
-    static constexpr int click_delay_ms = 100;
+    bool Swipe(cv::Point from, cv::Point to);
+    void Tap(const Scene& scene, SceneItem button);
+    std::shared_ptr<const Scene> WaitForScene(
+        const std::vector<SceneId>& scenes, int timeout_ms);
+    bool Navigate(const Scene& source, SceneItem button);
+    bool OpenStory(const Scene& list);
+    bool ConfirmStory(const Scene& confirmation);
+    bool ReadStory(bool retry_confirmation);
+    void ReadStories();
 
     std::atomic_bool run_flag_{false};
     std::thread worker_;
 
     TouchController& touch_;
+    IScreen& screen_;
+    cv::Mat frame_;
 };
 
 } // namespace psh

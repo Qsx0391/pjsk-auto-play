@@ -53,7 +53,7 @@ private slots:
     void OnStoryStopButtonClicked();
     void OnSusLoadByNameClicked();
     void OnSusMatchSongChanged(int index);
-    void OnEventsReloadClicked();
+    void OnScenesReloadClicked();
     void OnSceneEditorClicked();
 
 private:
@@ -71,6 +71,7 @@ private:
     void SaveSettings();
     void UpdateUiOnStarted();
     void UpdateUiOnStopped();
+    void SetPlaySettingsEnabled(bool enabled);
     PlayConfig GetPlayConfig() const;
     SpeedFactor GetCurrentSpeedFactor() const;
     PlayMode GetCurrentPlayMode() const;
@@ -90,8 +91,8 @@ private:
     QCheckBox *auto_hit_delay_checkbox_;
     QPushButton *start_button_;
     QPushButton *stop_button_;
-    QPushButton *events_reload_button_;
-    QPushButton *events_edit_button_;
+    QPushButton *scenes_reload_button_;
+    QPushButton *scenes_edit_button_;
 
     // Log display controls
     QPlainTextEdit *log_display_;

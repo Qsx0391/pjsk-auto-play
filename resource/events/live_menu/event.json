@@ -1,8 +1,0 @@
-{
-  "check": {"x": 900, "y": 150, "width": 50, "height": 50},
-  "buttons": {
-    "solo_live": [710, 262],
-    "multi_live": [910, 268],
-    "challenge_live": [771, 387]
-  }
-}

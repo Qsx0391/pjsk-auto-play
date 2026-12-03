@@ -1,0 +1,18 @@
+{
+    "areas": {
+    },
+    "buttons": {
+        "next": [640, 656]
+    },
+    "check": {
+        "height": 106,
+        "width": 69,
+        "x": 129,
+        "y": 215
+    },
+    "points": {
+    },
+    "rects": {
+    },
+    "version": 1
+}

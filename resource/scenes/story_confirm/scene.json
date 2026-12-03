@@ -1,0 +1,24 @@
+{
+    "areas": {
+    },
+    "buttons": {
+        "confirm": [
+            645,
+            545
+        ],
+        "continuous_reading": [
+            497,
+            475
+        ]
+    },
+    "check": {
+        "height": 18,
+        "width": 251,
+        "x": 684,
+        "y": 173
+    },
+    "points": {
+    },
+    "rects": {
+    }
+}

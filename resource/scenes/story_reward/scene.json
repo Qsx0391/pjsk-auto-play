@@ -1,0 +1,20 @@
+{
+    "areas": {
+    },
+    "buttons": {
+        "confirm": [
+            640,
+            653
+        ]
+    },
+    "check": {
+        "height": 23,
+        "width": 24,
+        "x": 992,
+        "y": 29
+    },
+    "points": {
+    },
+    "rects": {
+    }
+}

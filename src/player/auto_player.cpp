@@ -13,11 +13,14 @@
 
 #include "common/time_utils.h"
 #include "common/finalizer.hpp"
+#include "common/interruptible_wait.h"
 #include "common/cv_utils.h"
 #include "sus/score_touch.h"
 #include "sus/sus_loader.h"
 #include "player/display_manager.h"
 #include "player/song_utils.h"
+#include "scene/scene_navigation.h"
+#include "scene/scene_stability.h"
 
 namespace MMW = MikuMikuWorld;
 
@@ -106,7 +109,7 @@ private:
 
 void FillExecutorByScoreTouch(TouchExecutor& executor,
                               const ScoreTouch& score_touch,
-                              const HrLine& hit_line) {
+                              const HorizontalSegment& hit_line) {
     constexpr double kLaneCount = 12.0;
     for (const auto& note : score_touch.notes) {
         cv::Point pos = hit_line.PosOf(note.lane / kLaneCount);
@@ -154,12 +157,8 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
 namespace psh {
 
 AutoPlayer::AutoPlayer(TouchController& touch, IScreen& screen,
-                       const TrackConfig& track_config,
-                       const PlayConfig& play_config, QObject* parent)
-    : QObject(parent), screen_(screen), touch_(touch) {
-    SetTrackConfig(track_config);
-    SetPlayConfig(play_config);
-}
+                       PlayMode mode, const PlayConfig& play_config, QObject* parent)
+    : QObject(parent), screen_(screen), touch_(touch), mode_(mode), pc_(play_config) {}
 
 AutoPlayer::~AutoPlayer() { Stop(); }
 
@@ -183,7 +182,7 @@ void AutoPlayer::Stop() {
 }
 
 void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
-                                HrLine hit_line) const {
+                                HorizontalSegment hit_line) const {
     int n = pc_.hold_cnt;
     auto hold_ranges = hit_line.Split(n);
     for (int i = 0; i < n; ++i) {
@@ -233,182 +232,195 @@ void AutoPlayer::MainLoop() {
             spdlog::info("Stop auto play");
         });
 
-        using Clock = std::chrono::steady_clock;
-        constexpr auto navigation_retry_delay = std::chrono::seconds(1);
-        constexpr int max_navigation_attempts = 3;
+        using namespace std::chrono_literals;
+        const auto running = [this] { return InterruptibleWait(run_flag_); };
 
-        SceneId scene = SceneId::Count;
-        SceneId previous_scene = SceneId::Count;
-        int count = 0;
-        bool scene_action_done = false;
-        std::optional<SceneItem> navigation_button;
-        int navigation_attempts = 0;
-        Clock::time_point next_navigation_attempt;
-        while (run_flag_.load(std::memory_order_acquire)) {
-            UpdateFrame();
+        std::vector<SceneId> candidates;
+        switch (mode_) {
+        case PlayMode::kOnce:
+            candidates = {SceneId::SoloSongPlaying, SceneId::MultiSongPlaying,
+                          SceneId::SoloSongConfirm, SceneId::MultiSongConfirm,
+                          SceneId::ChallengeSongConfirm};
+            break;
+        case PlayMode::kSolo:
+            candidates = {SceneId::SoloSongPlaying, SceneId::SoloSongConfirm, SceneId::SoloSongChoosing,
+                          SceneId::MainMenu, SceneId::LiveMenu, SceneId::MemberMenu};
+            break;
+        case PlayMode::kMulti:
+            candidates = {SceneId::MultiSongPlaying, SceneId::MultiSongConfirm, SceneId::MultiModeChoosing,
+                          SceneId::MultiSongChoosing, SceneId::MainMenu,
+                          SceneId::LiveMenu, SceneId::MemberMenu};
+            break;
+        }
 
-            auto cur = Events::MatchEvent(
-                {SceneId::SoloSongPlaying, SceneId::MultiSongPlaying}, frame_.img, 40.0);
-            if (cur) {
-                auto sus_ptr = pc_.sus_mode ? SusLoader::GetSus() : nullptr;
-                if (sus_ptr) {
-                    SusPlayLoop(sus_ptr->sus, *cur);
-                } else {
-                    if (pc_.sus_mode) {
-                        spdlog::info("SUS not ready yet, use cv play");
-                    }
-                    SimpleCvPlayLoop(*cur);
-                }
-                if (play_mode_.load(std::memory_order_acquire) ==
-                    PlayMode::kOnce) {
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(5000));
-                scene = SceneId::Count;
-                previous_scene = SceneId::Count;
-                count = 0;
-                const auto e = Events::GetEvent(SceneId::MainMenu);
-                while (!e->Check(frame_.img)) {
-                    if (!run_flag_.load(std::memory_order_acquire)) {
+        while (running()) {
+            const auto capture = [this] {
+                UpdateFrame();
+                return frame_.img;
+            };
+            const auto interrupted = [&] { return !running(); };
+
+            SceneStability stability(interrupted);
+            const auto scene = stability.WaitForMatch(candidates, capture, 15s);
+            std::optional<SceneItem> button;
+            if (scene && !interrupted()) {
+                spdlog::info("Detected scene: {}", scene->name.toStdString());
+                switch (scene->id) {
+                case SceneId::SoloSongPlaying:
+                case SceneId::MultiSongPlaying:
+                    if (!PlayScene(*scene)) {
                         return;
                     }
-                    touch_.TouchTap(e->GetButton(SceneItem::Next1));
-                    std::this_thread::sleep_for(
-                        std::chrono::milliseconds(1000));
-                    UpdateFrame();
-                }
-                continue;
-            }
-
-            auto mode = play_mode_.load(std::memory_order_acquire);
-            std::vector<SceneId> candidates = {
-                SceneId::MultiPlayStart, SceneId::SoloPlayStart, SceneId::ChallengePlayStart};
-            if (mode != PlayMode::kOnce) {
-                candidates.push_back(SceneId::MainMenu);
-                candidates.push_back(SceneId::LiveMenu);
-                candidates.push_back(SceneId::MemberMenu);
-            }
-            if (mode == PlayMode::kSolo) {
-                candidates.push_back(SceneId::SoloSongChoosing);
-            } else if (mode == PlayMode::kMulti) {
-                candidates.push_back(SceneId::MultiModeChoosing);
-                candidates.push_back(SceneId::MultiSongChoosing);
-            }
-
-            cur = Events::MatchEvent(candidates, frame_.img);
-            const SceneId detected = cur ? cur->id : SceneId::Count;
-            const int required_count = cur ? 5 : 20;
-            count = detected == previous_scene ? std::min(count + 1, required_count) : 1;
-            previous_scene = detected;
-
-            if (scene != detected && count == required_count) {
-                scene = detected;
-                scene_action_done = false;
-                navigation_button.reset();
-                navigation_attempts = 0;
-                next_navigation_attempt = {};
-                if (cur) {
-                    spdlog::info("Detected event: {}",
-                                 GetSceneDefinition(detected).name.toStdString());
-                }
-            }
-
-            if (cur && scene == detected && count == required_count) {
-                if (!scene_action_done) {
-                    scene_action_done = true;
-                    if (detected == SceneId::SoloPlayStart ||
-                        detected == SceneId::ChallengePlayStart) {
-                        if (pc_.sus_mode) {
-                            auto diff_opt = FindSoloDifficulty(frame_.img);
-                            if (!diff_opt.has_value()) {
-                                scene_action_done = false;
-                            } else {
-                                auto song_name_img = GetSongNameImg(
-                                    frame_.img, cur->GetArea(SceneItem::SongName));
-                                const QString& diff_str =
-                                    kDifficultyStrs[static_cast<int>(
-                                        *diff_opt)];
-                                SusLoader::LoadSusByImg(song_name_img,
-                                                        diff_str);
-                            }
+                    continue;
+                case SceneId::MainMenu:
+                    button = SceneItem::Live;
+                    break;
+                case SceneId::LiveMenu:
+                    button = mode_ == PlayMode::kSolo ? SceneItem::SoloLive : SceneItem::MultiLive;
+                    break;
+                case SceneId::MemberMenu:
+                    button = SceneItem::Exit;
+                    break;
+                case SceneId::SoloSongChoosing:
+                    button = SceneItem::Confirm;
+                    break;
+                case SceneId::MultiModeChoosing:
+                    button = SceneItem::Veteran;
+                    break;
+                case SceneId::MultiSongChoosing:
+                    button = SceneItem::Random;
+                    break;
+                case SceneId::SoloSongConfirm:
+                case SceneId::ChallengeSongConfirm:
+                    if (pc_.sus_mode) {
+                        const auto diff = FindSoloDifficulty(frame_.img);
+                        if (!diff) {
+                            continue;
                         }
-                        if (scene_action_done && mode == PlayMode::kSolo) {
-                            navigation_button = SceneItem::Confirm;
-                        }
-
-                    } else if (detected == SceneId::MultiPlayStart) {
-                        auto diff = pc_.auto_select
-                                        ? SelectMultiDifficulty(frame_.img,
-                                                                pc_.max_diff)
-                                        : pc_.max_diff;
-                        const QString& diff_str =
-                            kDifficultyStrs[static_cast<int>(diff)];
-
-                        constexpr SceneItem difficulty_buttons[] = {
-                            SceneItem::Easy, SceneItem::Normal, SceneItem::Hard,
-                            SceneItem::Expert, SceneItem::Master,
-                        };
-                        const auto index = static_cast<int>(diff);
-                        if (static_cast<std::size_t>(index) >= std::size(difficulty_buttons)) {
-                            spdlog::warn("No multiplayer difficulty button for {}", diff_str.toStdString());
-                        } else {
-                            touch_.TouchTap(cur->GetButton(difficulty_buttons[index]));
-                        }
-                        std::this_thread::sleep_for(
-                            std::chrono::milliseconds(1000));
-                        touch_.TouchTap(cur->GetButton(SceneItem::Confirm));
-
-                        if (pc_.sus_mode) {
-                            auto song_name_img = GetSongNameImg(
-                                frame_.img, cur->GetArea(SceneItem::SongName));
-                            SusLoader::LoadSusByImg(song_name_img, diff_str);
-                        }
-
-                    } else if (detected == SceneId::MainMenu) {
-                        navigation_button = SceneItem::Live;
-
-                    } else if (detected == SceneId::LiveMenu) {
-                        if (mode == PlayMode::kSolo) {
-                            navigation_button = SceneItem::SoloLive;
-                        } else if (mode == PlayMode::kMulti) {
-                            navigation_button = SceneItem::MultiLive;
-                        }
-
-                    } else if (detected == SceneId::MemberMenu) {
-                        navigation_button = SceneItem::Exit;
-
-                    } else if (detected == SceneId::SoloSongChoosing) {
-                        navigation_button = SceneItem::Confirm;
-
-                    } else if (detected == SceneId::MultiModeChoosing) {
-                        navigation_button = SceneItem::Veteran;
-
-                    } else if (detected == SceneId::MultiSongChoosing) {
-                        navigation_button = SceneItem::Random;
+                        const auto song_name_img = GetSongNameImg(
+                            frame_.img, scene->GetArea(SceneItem::SongName));
+                        SusLoader::LoadSusByImg(song_name_img, kDifficultyStrs[static_cast<int>(*diff)]);
                     }
+                    if (mode_ == PlayMode::kSolo) {
+                        button = SceneItem::Confirm;
+                    }
+                    break;
+                case SceneId::MultiSongConfirm: {
+                    const auto diff = pc_.auto_select
+                                          ? SelectMultiDifficulty(frame_.img, pc_.max_diff)
+                                          : pc_.max_diff;
+                    const auto index = static_cast<int>(diff);
+                    const auto& diff_str = kDifficultyStrs[index];
+                    if (pc_.sus_mode) {
+                        const auto song_name_img = GetSongNameImg(
+                            frame_.img, scene->GetArea(SceneItem::SongName));
+                        SusLoader::LoadSusByImg(song_name_img, diff_str);
+                    }
+                    constexpr SceneItem difficulty_buttons[] = {
+                        SceneItem::Easy, SceneItem::Normal, SceneItem::Hard,
+                        SceneItem::Expert, SceneItem::Master,
+                    };
+                    capture();
+                    if (interrupted() || !scene->Check(frame_.img)) {
+                        break;
+                    }
+                    if (static_cast<std::size_t>(index) >= std::size(difficulty_buttons)) {
+                        spdlog::warn("No multiplayer difficulty button for {}", diff_str.toStdString());
+                    } else if (running()) {
+                        touch_.TouchTap(scene->GetButton(difficulty_buttons[index]));
+                    }
+                    if (WaitForSceneExit(*scene, capture, run_flag_, interrupted, {}, 1s, 0)
+                        == SceneExit::Left) {
+                        continue;
+                    }
+                    button = SceneItem::Confirm;
+                    break;
+                }
+                default:
+                    break;
                 }
 
-                if (navigation_button && Clock::now() >= next_navigation_attempt &&
-                    run_flag_.load(std::memory_order_acquire)) {
-                    if (navigation_attempts < max_navigation_attempts) {
-                        touch_.TouchTap(cur->GetButton(*navigation_button));
-                        ++navigation_attempts;
-                        next_navigation_attempt = Clock::now() + navigation_retry_delay;
-                    } else {
-                        spdlog::warn("Scene '{}' did not change after {} navigation attempts",
-                                     GetSceneDefinition(scene).name.toStdString(),
-                                     navigation_attempts);
-                        navigation_button.reset();
+                if (!interrupted()) {
+                    std::function<void()> tap;
+                    if (button) {
+                        tap = [&] { touch_.TouchTap(scene->GetButton(*button)); };
+                    }
+                    SceneExit result;
+                    do {
+                        result = WaitForSceneExit(*scene, capture, run_flag_, interrupted,
+                                                  tap, 30s, 3);
+                    } while (!button && result == SceneExit::TimedOut);
+                    if (result == SceneExit::TimedOut) {
+                        spdlog::warn("Auto play timed out leaving scene '{}'", scene->name.toStdString());
+                        return;
                     }
                 }
             }
-            std::this_thread::sleep_for(
-                std::chrono::milliseconds(kMainLoopDelayMs));
         }
     } catch (const std::exception& e) {
         spdlog::error("Auto play error: {}", e.what());
     }
 }
+
+bool AutoPlayer::PlayScene(const Scene& scene) {
+    using namespace std::chrono_literals;
+    const auto running = [this] { return InterruptibleWait(run_flag_); };
+    const auto sus = pc_.sus_mode ? SusLoader::GetSus() : nullptr;
+    if (sus) {
+        SusPlayLoop(sus->sus, scene);
+    } else {
+        if (pc_.sus_mode) {
+            spdlog::info("SUS not ready yet, use cv play");
+        }
+        SimpleCvPlayLoop(scene);
+    }
+    if (mode_ == PlayMode::kOnce || !running()) {
+        return false;
+    }
+
+    SceneStability result_stability([&] { return !running(); });
+    const auto result = result_stability.WaitForMatch(
+        {SceneId::MainMenu, SceneId::SoloLiveClear, SceneId::MultiLiveClear},
+        [&] {
+            UpdateFrame();
+            return frame_.img;
+        },
+        30s);
+    if (!result) {
+        if (running()) {
+            spdlog::warn("Auto play timed out waiting for the live clear screen");
+        }
+        return false;
+    }
+    if (result->id == SceneId::MainMenu) {
+        return true;
+    }
+
+    const auto next = result->GetButton(SceneItem::Next);
+    const auto main_menu = Scenes::GetScene(SceneId::MainMenu);
+    const auto deadline = SceneStability::Clock::now() + 30s;
+    while (running()) {
+        UpdateFrame();
+        if (main_menu->Check(frame_.img)) {
+            break;
+        }
+        if (SceneStability::Clock::now() >= deadline) {
+            spdlog::warn("Auto play timed out returning to the main menu");
+            return false;
+        }
+        if (!running()) {
+            return false;
+        }
+        if (!frame_.img.empty()) {
+            touch_.TouchTap(next);
+        }
+        if (!InterruptibleWait(run_flag_, 1000)) {
+            return false;
+        }
+    }
+    return running();
+}
+
 class StopChecker {
 public:
     StopChecker(cv::Point pos) : pos_(pos) {}
@@ -458,7 +470,7 @@ private:
     int counter_ = 0;
 };
 
-void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
+void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
     spdlog::info("Start simple cv auto play");
     Finalizer finalizer([this]() { 
         // DisplayManager::StopDisplay();
@@ -469,13 +481,13 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
         TouchExecutor executor = touch_.CreateExecutor();
         executor.Start();
         NoteTimeEstimator estimator(pc_.speed_factor);
-        NoteFinder finder(estimator, tc_);
-        StopChecker stop_checker(event.GetPoint(SceneItem::Hp));
+        NoteFinder finder(estimator, scene);
+        StopChecker stop_checker(scene.GetPoint(SceneItem::Hp));
         StartHoldTouch(executor, finder.GetHitLine());
 
-        NoteTracker tracker(tc_.entry_lower_y);
+        NoteTracker tracker(finder.GetNoteEntryY());
         const auto judgment_point = pc_.auto_hit_delay
-            ? event.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
+            ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
         HitDelayCalibration calibration("CV", pc_.cv_hit_delay_ms, judgment_point);
 
         int64_t check_time_ms = GetCurrentTimeMs();
@@ -504,7 +516,7 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
             cur_time_ms = GetCurrentTimeMs();
             auto wait_time =
                 std::max(kMinLoopWaitTimeMs, check_time_ms - cur_time_ms);
-            std::this_thread::sleep_for(std::chrono::milliseconds(wait_time));
+            InterruptibleWait(run_flag_, wait_time);
         }
     } catch (const std::exception& e) {
         spdlog::error("Simple cv play error: {}", e.what());
@@ -512,7 +524,7 @@ void AutoPlayer::SimpleCvPlayLoop(const Event& event) {
 }
 
 void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
-                             const Event& event) {
+                             const Scene& scene) {
     spdlog::info("Start SUS play");
     Finalizer finalizer([this]() { 
         // DisplayManager::StopDisplay();
@@ -525,8 +537,8 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         ScoreTouch score_touch = ScoreToTouch(score);
 
         NoteTimeEstimator estimator(pc_.speed_factor);
-        NoteFinder finder(estimator, tc_);
-        HrLine hit_line = finder.GetHitLine();
+        NoteFinder finder(estimator, scene);
+        HorizontalSegment hit_line = finder.GetHitLine();
         TouchExecutor executor = touch_.CreateExecutor();
 
         FillExecutorByScoreTouch(executor, score_touch, hit_line);
@@ -573,7 +585,7 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
             }
 
             if (max_y != -1) {
-                int delay_ms = estimator.EstimateHitTime(max_y);
+                int delay_ms = finder.EstimateHitTimeFromTrackRow(max_y);
                 if (delay_ms <= max_delay_ms) {
                     start_time_ms = frame_.capture_time_ms + delay_ms;
                     break;
@@ -581,17 +593,16 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
             }
 
             DisplayManager::UpdateDisplay(frame_.img, touch_, {});
-            std::this_thread::sleep_for(
-                std::chrono::milliseconds(pc_.check_loop_delay_ms));
+            InterruptibleWait(run_flag_, pc_.check_loop_delay_ms);
         }
 
         const int64_t chart_start_time_ms = start_time_ms - first_note_ms;
         executor.SetBaseTime(chart_start_time_ms + pc_.sus_hit_delay_ms);
         executor.Start();
 
-        StopChecker stop_checker(event.GetPoint(SceneItem::Hp));
+        StopChecker stop_checker(scene.GetPoint(SceneItem::Hp));
         const auto judgment_point = pc_.auto_hit_delay
-            ? event.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
+            ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
         HitDelayCalibration calibration("SUS", pc_.sus_hit_delay_ms, judgment_point);
         int applied_delay_ms = pc_.sus_hit_delay_ms;
         while (run_flag_.load(std::memory_order_acquire)) {
@@ -613,7 +624,7 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
             if (pc_.auto_hit_delay) {
                 wait_ms = std::min<int64_t>(wait_ms, hit_delay::kSusSampleIntervalMs);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+            InterruptibleWait(run_flag_, wait_ms);
         }
     } catch (const std::exception& e) {
         spdlog::error("SusPlay error: {}", e.what());

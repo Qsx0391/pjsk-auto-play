@@ -14,7 +14,7 @@ enum class SpeedFactor {
 class NoteTimeEstimator {
 public:
     explicit NoteTimeEstimator(SpeedFactor speed_factor);
-    int EstimateHitTime(int pos_y) const;
+    int EstimateHitTime(int track_row, int hit_line_row) const;
 
 private:
     const int* delays_;

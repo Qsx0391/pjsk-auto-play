@@ -15,10 +15,10 @@
 #include <MikuMikuWorld/SUS.h>
 #include <QObject>
 
-#include "common/hr_line.h"
+#include "common/horizontal_segment.h"
 #include "touch/i_touch.h"
 #include "screen/i_screen.h"
-#include "screen/events.h"
+#include "scene/scenes.h"
 #include "player/auto_play_constant.h"
 #include "player/note_time_estimator.h"
 #include "player/note_sample.h"
@@ -45,29 +45,23 @@ class AutoPlayer : public QObject {
     Q_OBJECT
 public:
     AutoPlayer(TouchController &touch, IScreen &screen,
-               const TrackConfig &track_config, const PlayConfig &play_config,
+               PlayMode mode, const PlayConfig &play_config,
                QObject *parent = nullptr);
     virtual ~AutoPlayer();
 
-    void SetTrackConfig(const TrackConfig &tc) { tc_ = tc; }
-    void SetPlayConfig(const PlayConfig &pc) { pc_ = pc; }
-
     bool Start();
     void Stop();
-
-    void SetPlayMode(PlayMode mode) {
-        play_mode_.store(mode, std::memory_order_release);
-    }
 
 signals:
     void playStopped();
 
 private:
     void MainLoop();
-    void SimpleCvPlayLoop(const Event &event);
-    void SusPlayLoop(const MikuMikuWorld::SUS &sus, const Event &event);
+    bool PlayScene(const Scene& scene);
+    void SimpleCvPlayLoop(const Scene &scene);
+    void SusPlayLoop(const MikuMikuWorld::SUS &sus, const Scene &scene);
 
-    void StartHoldTouch(TouchExecutor &executor, HrLine hit_line) const;
+    void StartHoldTouch(TouchExecutor &executor, HorizontalSegment hit_line) const;
     void ExecuteTouch(TouchExecutor &executor, const Note &note,
                       int hit_delay_ms) const;
 
@@ -75,15 +69,14 @@ private:
 
     std::thread play_worker_;
     std::atomic_bool run_flag_{false};
-    std::atomic<PlayMode> play_mode_{PlayMode::kOnce};
 
     Frame frame_;
 
     IScreen &screen_;
     TouchController &touch_;
 
-    TrackConfig tc_;
-    PlayConfig pc_;
+    const PlayMode mode_;
+    const PlayConfig pc_;
 };
 
 } // namespace psh

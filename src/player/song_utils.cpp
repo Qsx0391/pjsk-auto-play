@@ -2,12 +2,12 @@
 
 #include <spdlog/spdlog.h>
 
-#include "screen/events.h"
+#include "scene/scenes.h"
 #include "common/cv_utils.h"
 
 namespace psh {
 
-cv::Mat GetSongNameImg(const cv::Mat& img, const Event::Area& area) {
+cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area) {
     std::vector<cv::Point2f> dstPts = {
         cv::Point2f(0, 0), cv::Point2f(area.width - 1, 0),
         cv::Point2f(area.width - 1, area.height - 1),
@@ -50,14 +50,14 @@ cv::Mat GetSongNameImg(const cv::Mat& img, const Event::Area& area) {
 
 std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img) {
     std::vector<SongStatus> res;
-    const auto event = Events::GetEvent(SceneId::MultiPlayStart);
+    const auto scene = Scenes::GetScene(SceneId::MultiSongConfirm);
 
     constexpr std::array<SceneItem, static_cast<int>(SongDifficulty::Count)> status_points = {
         SceneItem::EasyStatus, SceneItem::NormalStatus, SceneItem::HardStatus,
         SceneItem::ExpertStatus, SceneItem::MasterStatus, SceneItem::AppendStatus,
     };
     for (SceneItem item : status_points) {
-        cv::Point pos = event->GetPoint(item);
+        cv::Point pos = scene->GetPoint(item);
         cv::Vec3b color = img.at<cv::Vec3b>(pos);
 
         auto best = std::min_element(
@@ -90,8 +90,8 @@ SongDifficulty SelectMultiDifficulty(const cv::Mat& img,
 }
 
 std::optional<SongDifficulty> FindSoloDifficulty(const cv::Mat& img) {
-    const auto event = Events::GetEvent(SceneId::SoloPlayStart);
-    cv::Point pos = event->GetPoint(SceneItem::Difficulty);
+    const auto scene = Scenes::GetScene(SceneId::SoloSongConfirm);
+    cv::Point pos = scene->GetPoint(SceneItem::Difficulty);
 
     cv::Vec3b color = img.at<cv::Vec3b>(pos);
     for (int j = 0; j < kDifficultyColors.size(); ++j) {

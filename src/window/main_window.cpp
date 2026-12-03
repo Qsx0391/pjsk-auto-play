@@ -23,7 +23,7 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 #include "player/display_manager.h"
-#include "screen/scene_editor.h"
+#include "scene/scene_editor.h"
 
 namespace {
 
@@ -286,13 +286,13 @@ void MainWindow::SetupUi() {
     left_layout->addWidget(multi_group);
 
     // ---- 场景识别 ----
-    auto events_group = new QGroupBox("场景识别");
-    auto events_layout = new QHBoxLayout(events_group);
-    events_edit_button_ = new QPushButton("场景编辑", this);
-    events_reload_button_ = new QPushButton("重新加载场景", this);
-    events_layout->addWidget(events_edit_button_);
-    events_layout->addWidget(events_reload_button_);
-    left_layout->addWidget(events_group);
+    auto scenes_group = new QGroupBox("场景识别");
+    auto scenes_layout = new QHBoxLayout(scenes_group);
+    scenes_edit_button_ = new QPushButton("场景编辑", this);
+    scenes_reload_button_ = new QPushButton("重新加载场景", this);
+    scenes_layout->addWidget(scenes_edit_button_);
+    scenes_layout->addWidget(scenes_reload_button_);
+    left_layout->addWidget(scenes_group);
 
     // ---- 自动阅读 ----
     auto story_group = new QGroupBox("自动阅读");
@@ -389,6 +389,8 @@ void MainWindow::CreateConnections() {
 
     connect(img_show_checkbox_, &QCheckBox::toggled, this,
             &MainWindow::OnImgShowChanged);
+    connect(&DisplayManager::Instance(), &DisplayManager::displayOff, this,
+            [this] { img_show_checkbox_->setChecked(false); }, Qt::QueuedConnection);
 
     connect(log_level_combo_,
             QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -423,9 +425,9 @@ void MainWindow::CreateConnections() {
             QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &MainWindow::OnSusMatchSongChanged);
 
-    connect(events_reload_button_, &QPushButton::clicked, this,
-            &MainWindow::OnEventsReloadClicked);
-    connect(events_edit_button_, &QPushButton::clicked, this,
+    connect(scenes_reload_button_, &QPushButton::clicked, this,
+            &MainWindow::OnScenesReloadClicked);
+    connect(scenes_edit_button_, &QPushButton::clicked, this,
             &MainWindow::OnSceneEditorClicked);
 }
 
@@ -487,35 +489,11 @@ PlayMode MainWindow::GetCurrentPlayMode() const {
 }
 
 void MainWindow::InitAutoPlayer() {
-    if (auto_player_) {
-        auto_player_->SetPlayConfig(GetPlayConfig());
-        auto_player_->SetPlayMode(GetCurrentPlayMode());
-    } else {
-        InitMumuClient();
-
-        auto_player_ = std::make_unique<AutoPlayer>(
-            *touch_controller_, *mumu_client_, TrackConfig{}, GetPlayConfig());
-
-        QObject::connect(auto_player_.get(), &AutoPlayer::playStopped, this,
-                         [this]() {
-                             QMetaObject::invokeMethod(
-                                 this,
-                                 [this]() {
-                                     UpdateUiOnStopped();
-                                 },
-                                 Qt::QueuedConnection);
-                         });
-
-        auto_player_->SetPlayMode(GetCurrentPlayMode());
-
-        QObject::connect(
-            &DisplayManager::Instance(), &DisplayManager::displayOff, this,
-            [this]() {
-                QMetaObject::invokeMethod(
-                    this, [this]() { img_show_checkbox_->setChecked(false); },
-                    Qt::QueuedConnection);
-            });
-    }
+    InitMumuClient();
+    auto_player_ = std::make_unique<AutoPlayer>(
+        *touch_controller_, *mumu_client_, GetCurrentPlayMode(), GetPlayConfig());
+    connect(auto_player_.get(), &AutoPlayer::playStopped, this,
+            &MainWindow::UpdateUiOnStopped, Qt::QueuedConnection);
 }
 
 void MainWindow::InitMumuClient() {
@@ -530,7 +508,8 @@ void MainWindow::InitMumuClient() {
 void MainWindow::InitStoryReader() {
     if (!story_reader_) {
         InitMumuClient();
-        story_reader_ = std::make_unique<StoryAutoReader>(*touch_controller_);
+        story_reader_ = std::make_unique<StoryAutoReader>(
+            *touch_controller_, *mumu_client_);
 
         QObject::connect(story_reader_.get(), &StoryAutoReader::stopped, this,
                          [this]() {
@@ -546,22 +525,38 @@ void MainWindow::InitStoryReader() {
 }
 
 void MainWindow::UpdateUiOnStarted() {
+    SetPlaySettingsEnabled(false);
     start_button_->setEnabled(false);
     stop_button_->setEnabled(true);
-    events_reload_button_->setEnabled(false);
-    events_edit_button_->setEnabled(false);
+    scenes_reload_button_->setEnabled(false);
+    scenes_edit_button_->setEnabled(false);
     status_label_->setText("运行中...");
 }
 
 void MainWindow::UpdateUiOnStopped() {
+    SetPlaySettingsEnabled(true);
     start_button_->setEnabled(true);
     stop_button_->setEnabled(false);
-    events_reload_button_->setEnabled(true);
-    events_edit_button_->setEnabled(true);
+    scenes_reload_button_->setEnabled(true);
+    scenes_edit_button_->setEnabled(true);
     status_label_->setText("就绪");
 }
 
+void MainWindow::SetPlaySettingsEnabled(bool enabled) {
+    QWidget* const settings[] = {
+        cv_hit_delay_spin_, sus_hit_delay_spin_, sample_freq_spin_,
+        speed_factor_combo_, play_mode_combo_, sus_mode_checkbox_,
+        auto_hit_delay_checkbox_, multi_mode_combo_, multi_max_diff_combo_,
+    };
+    for (auto* widget : settings) {
+        widget->setEnabled(enabled);
+    }
+}
+
 void MainWindow::OnStartButtonClicked() {
+    if (!start_button_->isEnabled()) {
+        return;
+    }
     try {
         InitAutoPlayer();
         if (!auto_player_->Start()) {
@@ -670,9 +665,9 @@ void MainWindow::OnSusMatchSongChanged(int index) {
     sus_match_diff_combo_->blockSignals(false);
 }
 
-void MainWindow::OnEventsReloadClicked() {
+void MainWindow::OnScenesReloadClicked() {
     try {
-        Events::Reload();
+        Scenes::Reload();
         status_label_->setText("场景识别已重新加载");
         spdlog::info("场景识别配置已重新加载");
     } catch (const std::exception& e) {

@@ -9,11 +9,11 @@
 #include <opencv2/opencv.hpp>
 
 #include "player/auto_play_constant.h"
-#include "screen/events.h"
+#include "scene/scenes.h"
 
 namespace psh {
 
-cv::Mat GetSongNameImg(const cv::Mat& img, const Event::Area& area);
+cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area);
 
 std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img);
 

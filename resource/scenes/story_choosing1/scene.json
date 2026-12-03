@@ -1,0 +1,29 @@
+{
+    "areas": {
+    },
+    "buttons": {
+        "exit": [
+            42,
+            43
+        ]
+    },
+    "check": {
+        "height": 15,
+        "width": 147,
+        "x": 1020,
+        "y": 97
+    },
+    "points": {
+    },
+    "rects": {
+        "story_list": {
+            "height": 510,
+            "tl": [
+                667,
+                166
+            ],
+            "width": 517
+        }
+    },
+    "version": 1
+}

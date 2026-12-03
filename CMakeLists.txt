@@ -14,7 +14,8 @@ set(HEADERS
         "src/common/command.h" 
         "src/common/cv_utils.h"
         "src/common/finalizer.hpp" 
-        "src/common/hr_line.h"
+        "src/common/horizontal_segment.h"
+        "src/common/interruptible_wait.h"
         "src/common/time_utils.h"
 
         "src/mumu/external_renderer_ipc.h"
@@ -32,9 +33,11 @@ set(HEADERS
         "src/player/note_time_estimator.h"
         "src/player/song_utils.h"
         
-        "src/screen/events.h"
-        "src/screen/scene_definition.h"
-        "src/screen/scene_editor.h"
+        "src/scene/scenes.h"
+        "src/scene/scene_definition.h"
+        "src/scene/scene_editor.h"
+        "src/scene/scene_stability.h"
+        "src/scene/scene_navigation.h"
         "src/screen/i_screen.h"
         
         "src/story/story_auto_reader.h"
@@ -54,7 +57,7 @@ set(SOURCES
         "src/common/command.cpp"
         "src/common/cv_utils.cpp"
         "src/common/time_utils.cpp" 
-        "src/common/hr_line.cpp"
+        "src/common/horizontal_segment.cpp"
 
         "src/mumu/mumu_lib_loader.cpp"
         "src/mumu/mumu_client.cpp"
@@ -68,9 +71,9 @@ set(SOURCES
         "src/player/note_time_estimator.cpp"
         "src/player/song_utils.cpp"
         
-        "src/screen/events.cpp"
-        "src/screen/scene_definition.cpp"
-        "src/screen/scene_editor.cpp"
+        "src/scene/scenes.cpp"
+        "src/scene/scene_definition.cpp"
+        "src/scene/scene_editor.cpp"
         "src/screen/i_screen.cpp"
 
         "src/story/story_auto_reader.cpp"
@@ -93,11 +96,11 @@ add_executable(${PROJECT_NAME}
         ${SOURCES}
 )
 
-set(EVENTS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resource/events")
+set(SCENES_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resource/scenes")
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${EVENTS_SOURCE_DIR}"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/events"
+        "${SCENES_SOURCE_DIR}"
+        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/scenes"
         VERBATIM
 )
 
@@ -194,7 +197,7 @@ endif ()
 install(TARGETS ${PROJECT_NAME}
         RUNTIME DESTINATION .
 )
-install(DIRECTORY "${EVENTS_SOURCE_DIR}" DESTINATION .)
+install(DIRECTORY "${SCENES_SOURCE_DIR}" DESTINATION .)
 
 if (WIN32)
     install(CODE "
