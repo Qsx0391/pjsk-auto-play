@@ -20,6 +20,10 @@
 #include <QGroupBox>
 #include <QScrollBar>
 #include <QScrollArea>
+#include <QApplication>
+#include <QStatusBar>
+#include <QStyle>
+#include <QSystemTrayIcon>
 #include <QTimer>
 
 #include <spdlog/spdlog.h>
@@ -572,6 +576,9 @@ void MainWindow::InitAutoPlayer() {
         *touch_controller_, *mumu_client_, GetCurrentPlayMode(), GetPlayConfig());
     connect(auto_player_.get(), &AutoPlayer::playStopped, this,
             &MainWindow::UpdateUiOnStopped, Qt::QueuedConnection);
+    connect(auto_player_.get(), &AutoPlayer::songFinishedOrHpDepleted, this,
+            [this] { ShowNotification(tr("检测到歌曲已完成或 HP 为零。")); },
+            Qt::QueuedConnection);
 }
 
 void MainWindow::InitMumuClient() {
@@ -589,16 +596,13 @@ void MainWindow::InitStoryReader() {
         story_reader_ = std::make_unique<StoryAutoReader>(
             *touch_controller_, *mumu_client_);
 
-        QObject::connect(story_reader_.get(), &StoryAutoReader::stopped, this,
-                         [this]() {
-                             QMetaObject::invokeMethod(
-                                 this,
-                                 [this]() {
-                                     story_start_button_->setEnabled(true);
-                                     story_stop_button_->setEnabled(false);
-                                 },
-                                 Qt::QueuedConnection);
-                         });
+        connect(story_reader_.get(), &StoryAutoReader::stopped, this,
+                [this]() {
+                    story_start_button_->setEnabled(true);
+                    story_stop_button_->setEnabled(false);
+                    ShowNotification(tr("故事自动阅读已停止"));
+                },
+                Qt::QueuedConnection);
     }
 }
 
@@ -618,6 +622,27 @@ void MainWindow::UpdateUiOnStopped() {
     scenes_reload_button_->setEnabled(true);
     scenes_edit_button_->setEnabled(true);
     status_label_->setText("就绪");
+    ShowNotification(tr("自动打歌已停止"));
+}
+
+void MainWindow::ShowNotification(const QString& message) {
+    if (!QSystemTrayIcon::isSystemTrayAvailable() ||
+        !QSystemTrayIcon::supportsMessages()) {
+        statusBar()->showMessage(message, 10000);
+        QApplication::alert(this, 10000);
+        return;
+    }
+
+    if (!notification_tray_) {
+        const auto icon = windowIcon().isNull()
+            ? style()->standardIcon(QStyle::SP_ComputerIcon)
+            : windowIcon();
+        notification_tray_ = new QSystemTrayIcon(icon, this);
+        notification_tray_->setToolTip(windowTitle());
+        notification_tray_->show();
+    }
+    notification_tray_->showMessage(windowTitle(), message,
+                                    QSystemTrayIcon::Information, 10000);
 }
 
 void MainWindow::SetPlaySettingsEnabled(bool enabled) {

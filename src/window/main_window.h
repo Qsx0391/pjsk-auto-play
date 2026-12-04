@@ -19,6 +19,8 @@
 #include <QSplitter>
 #include <QPlainTextEdit>
 
+class QSystemTrayIcon;
+
 #include "player/auto_player.h"
 #include "mumu/mumu_client.h"
 #include "player/note_time_estimator.h"
@@ -71,6 +73,7 @@ private:
     void SaveSettings();
     void UpdateUiOnStarted();
     void UpdateUiOnStopped();
+    void ShowNotification(const QString& message);
     void SetPlaySettingsEnabled(bool enabled);
     PlayConfig GetPlayConfig() const;
     SpeedFactor GetCurrentSpeedFactor() const;
@@ -127,6 +130,7 @@ private:
 
     // Status label
     QLabel *status_label_;
+    QSystemTrayIcon *notification_tray_ = nullptr;
 
     // Core components
     std::unique_ptr<AutoPlayer> auto_player_;

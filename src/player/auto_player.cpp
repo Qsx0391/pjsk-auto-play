@@ -7,10 +7,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <QApplication>
-#include <QMessageBox>
-#include <QMetaObject>
-#include <Qt>
 #include <MikuMikuWorld/ScoreConverter.h>
 
 #include "common/time_utils.h"
@@ -137,10 +133,10 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
                            false);
         }
         if (hold.end.flick == MMW::FlickType::None) {
-        for (const auto& step : hold.steps) {
-            tasks.AddTask(step.offset, TouchAction::Move,
-                          hit_line.PosOf(step.lane / kLaneCount));
-        }
+            for (const auto& step : hold.steps) {
+                tasks.AddTask(step.offset, TouchAction::Move,
+                              hit_line.PosOf(step.lane / kLaneCount));
+            }
             tasks.AddTask(hold.end.offset, TouchAction::Up, {});
         } else {
             const auto hold_start = hold.start.flick == MMW::FlickType::None
@@ -498,7 +494,8 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
 
 class StopChecker {
 public:
-    StopChecker(cv::Point pos) : pos_(pos) {}
+    StopChecker(cv::Point pos, std::function<void()> on_dead_color)
+        : pos_(pos), on_dead_color_(std::move(on_dead_color)) {}
 
     bool Check(const Frame& frame) {
         cv::Vec3b color = frame.img.at<cv::Vec3b>(pos_);
@@ -511,18 +508,7 @@ public:
         last_check_time_ = frame.capture_time;
 
         if (ColorSimilar(color, kDeadColor, 10)) {
-            QMetaObject::invokeMethod(
-                qApp,
-                []() {
-                    auto* box = new QMessageBox(
-                        QMessageBox::Information, QString::fromUtf8("提示"),
-                        QString::fromUtf8("检测到歌曲已完成或hp为零，请注意。"),
-                        QMessageBox::Ok);
-                    box->setWindowModality(Qt::NonModal);
-                    box->setAttribute(Qt::WA_DeleteOnClose);
-                    box->show();
-                },
-                Qt::QueuedConnection);
+            on_dead_color_();
             counter_ = -1;
             return false;
         }
@@ -541,6 +527,7 @@ public:
 
 private:
     cv::Point pos_;
+    std::function<void()> on_dead_color_;
     TimePoint last_check_time_{};
     int counter_ = 0;
 };
@@ -559,7 +546,8 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
         executor.Start();
         NoteTimeEstimator estimator(pc_.speed_factor);
         NoteFinder finder(estimator, scene);
-        StopChecker stop_checker(scene.GetPoint(SceneItem::Hp));
+        StopChecker stop_checker(scene.GetPoint(SceneItem::Hp),
+                                 [this] { emit songFinishedOrHpDepleted(); });
         StartHoldTouch(executor, finder.GetHitLine());
 
         NoteTracker tracker(finder.GetNoteEntryY());
@@ -676,7 +664,8 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         executor.SetBaseTime(chart_start_time + pc_.sus_hit_delay);
         executor.Start();
 
-        StopChecker stop_checker(scene.GetPoint(SceneItem::Hp));
+        StopChecker stop_checker(scene.GetPoint(SceneItem::Hp),
+                                 [this] { emit songFinishedOrHpDepleted(); });
         const auto judgment_point = pc_.auto_hit_delay
             ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
         HitDelayCalibration calibration("SUS", pc_.sus_hit_delay, judgment_point);

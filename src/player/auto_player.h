@@ -59,6 +59,7 @@ public:
 
 signals:
     void playStopped();
+    void songFinishedOrHpDepleted();
 
 private:
     void MainLoop();
