@@ -136,17 +136,45 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
                            kSlideDuration, kSlideStepDelay, 1.0, 1.0, true,
                            false);
         }
+        if (hold.end.flick == MMW::FlickType::None) {
         for (const auto& step : hold.steps) {
             tasks.AddTask(step.offset, TouchAction::Move,
                           hit_line.PosOf(step.lane / kLaneCount));
         }
-        if (hold.end.flick == MMW::FlickType::None) {
             tasks.AddTask(hold.end.offset, TouchAction::Up, {});
         } else {
-            tasks.AddSlide(hold.end.offset + kHoldEndSlideDelay,
-                           hit_line.PosOf(hold.end.lane / kLaneCount),
-                           hit_line.PosOf(hold.end.lane / kLaneCount) +
-                               cv::Point{0, kSlideMoveDY},
+            const auto hold_start = hold.start.flick == MMW::FlickType::None
+                ? hold.start.offset
+                : hold.start.offset + kSlideDelay + kSlideDuration;
+            const auto flick_start =
+                std::max(hold_start, hold.end.offset + kHoldEndSlideDelay);
+            auto prev_offset = hold.start.offset;
+            auto prev_lane = hold.start.lane;
+            auto next_offset = hold.end.offset;
+            auto next_lane = hold.end.lane;
+            for (const auto& step : hold.steps) {
+                if (step.offset >= flick_start) {
+                    next_offset = step.offset;
+                    next_lane = step.lane;
+                    break;
+                }
+                if (step.offset >= hold_start) {
+                    tasks.AddTask(step.offset, TouchAction::Move,
+                                  hit_line.PosOf(step.lane / kLaneCount));
+                }
+                prev_offset = step.offset;
+                prev_lane = step.lane;
+            }
+            const auto segment_duration = next_offset - prev_offset;
+            const double ratio = segment_duration > Milliseconds::zero()
+                ? std::clamp(static_cast<double>((flick_start - prev_offset).count()) /
+                                 segment_duration.count(), 0.0, 1.0)
+                : 1.0;
+            const auto flick_lane = prev_lane + (next_lane - prev_lane) * ratio;
+            const auto flick_pos = hit_line.PosOf(flick_lane / kLaneCount);
+            tasks.AddTask(flick_start, TouchAction::Move, flick_pos);
+            tasks.AddSlide(flick_start, flick_pos,
+                           flick_pos + cv::Point{0, kSlideMoveDY},
                            kSlideDuration, kSlideStepDelay, 1.0, 1.0, false,
                            true);
         }

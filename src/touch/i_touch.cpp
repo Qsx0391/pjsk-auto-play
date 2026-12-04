@@ -61,6 +61,7 @@ void TouchTaskStream::AddSlide(Milliseconds offset, cv::Point from,
         AddTask(offset + cur_duration, TouchAction::Move,
                 cv::Point{cur_x, cur_y});
     }
+    AddTask(offset + duration, TouchAction::Move, to);
     if (touch_up) {
         AddTask(offset + duration, TouchAction::Up, {});
     }

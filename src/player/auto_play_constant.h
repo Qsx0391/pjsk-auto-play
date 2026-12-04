@@ -41,7 +41,7 @@ constexpr int kHoldColorDelta = 20;
 
 constexpr int kSlideMoveDY		   = -200;
 constexpr Milliseconds kSlideDuration{30};
-constexpr Milliseconds kSlideStepDelay{1};
+constexpr Milliseconds kSlideStepDelay{4};
 constexpr Milliseconds kSlideDelay{-20};
 constexpr Milliseconds kHoldEndSlideDelay{-40};
 constexpr Milliseconds kTapDuration{20};
