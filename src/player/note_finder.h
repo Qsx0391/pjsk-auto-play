@@ -31,6 +31,9 @@ struct Note {
     bool IsHold() const { return hold != HoldType::None; }
     bool IsHoldBegin() const { return hold == HoldType::HoldBegin; }
     bool IsHoldEnd() const { return hold == HoldType::HoldEnd; }
+    Milliseconds SlideDelay() const {
+        return is_slide && !IsHoldEnd() ? kSlideDelay : Milliseconds::zero();
+    }
 };
 
 class NoteFinder {

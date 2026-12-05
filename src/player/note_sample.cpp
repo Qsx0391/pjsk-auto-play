@@ -96,7 +96,7 @@ std::vector<Note> NoteTracker::Update(
         if (track.submitted) continue;
         const auto early = track.note.IsHoldEnd() || track.note.color == NoteColor::Green ||
                              track.note.color == NoteColor::Yellow
-                                 ? kHoldDelay : Milliseconds::zero();
+                                 ? kHoldDelay : track.note.SlideDelay();
         const auto deadline = track.note.hit_time + hit_delay + early;
         if (track.count >= 2 || deadline <= frame_time + poll_interval ||
             frame_time - track.last_seen >= kOcclusionTime) {

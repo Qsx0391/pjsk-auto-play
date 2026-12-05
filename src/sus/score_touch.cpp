@@ -91,17 +91,23 @@ ScoreTouch ScoreToTouch(const MMW::Score &score) {
     ScoreTouch ret;
     std::unordered_set<int> hold_note_ids;
     for (const auto &[id, hold] : score.holdNotes) {
+        hold_note_ids.insert(hold.start.ID);
+        hold_note_ids.insert(hold.end);
+        for (const auto &step : hold.steps) {
+            hold_note_ids.insert(step.ID);
+        }
+        if (hold.isGuide()) {
+            continue;
+        }
+
         HoldTouch ht;
         ht.start = NoteToTouch(score.notes.at(hold.start.ID), score);
         ht.end = NoteToTouch(score.notes.at(hold.end), score);
-        hold_note_ids.insert(hold.start.ID);
-        hold_note_ids.insert(hold.end);
 
         auto prev_offset = ht.start.offset;
         float prev_lane = ht.start.lane;
         MMW::EaseType prev_ease = hold.start.ease;
         for (const auto &step : hold.steps) {
-            hold_note_ids.insert(step.ID);
             const auto &note = score.notes.at(step.ID);
             const auto curr_offset = AccumulateTicks(note.tick, 480, score.tempoChanges);
             float curr_lane = note.lane + note.width / 2.0;

@@ -45,7 +45,13 @@ namespace MikuMikuWorld
 			sus.metadata.waveOffset * 1000 // seconds -> milliseconds
 		};
 
-		std::map<std::string, FlickType> flicks;
+		struct Flick
+		{
+			FlickType type;
+			const SUSNote* note;
+		};
+		std::map<std::string, Flick> flicks;
+		std::unordered_set<std::string> tapKeys;
 		std::unordered_set<std::string> criticals;
 		std::unordered_set<std::string> stepIgnore;
 		std::unordered_set<std::string> easeIns;
@@ -75,13 +81,13 @@ namespace MikuMikuWorld
 			switch (dir.type)
 			{
 			case 1:
-				flicks.insert_or_assign(key, FlickType::Default);
+				flicks.insert_or_assign(key, Flick{ FlickType::Default, &dir });
 				break;
 			case 3:
-				flicks.insert_or_assign(key, FlickType::Left);
+				flicks.insert_or_assign(key, Flick{ FlickType::Left, &dir });
 				break;
 			case 4:
-				flicks.insert_or_assign(key, FlickType::Right);
+				flicks.insert_or_assign(key, Flick{ FlickType::Right, &dir });
 				break;
 			case 2:
 				easeIns.insert(key);
@@ -98,6 +104,7 @@ namespace MikuMikuWorld
 		for (const auto& tap : sus.taps)
 		{
 			const std::string key = noteKey(tap);
+			tapKeys.insert(key);
 			switch (tap.type)
 			{
 			case 2:
@@ -162,9 +169,24 @@ namespace MikuMikuWorld
 			Note n(NoteType::Tap, note.tick, note.lane - 2, note.width);
 			n.critical = criticals.find(key) != criticals.end();
 			n.friction = frictions.find(key) != frictions.end();
-			n.flick = flicks.find(key) != flicks.end() ? flicks[key] : FlickType::None;
+			const auto flick = flicks.find(key);
+			n.flick = flick != flicks.end() ? flick->second.type : FlickType::None;
 			n.ID = nextID++;
 
+			notes[n.ID] = n;
+		}
+
+		// Some charts encode standalone flicks only in the directional channel.
+		for (const auto& [key, flick] : flicks)
+		{
+			const auto& note = *flick.note;
+			const int lane = note.lane - 2;
+			if (lane < MIN_LANE || lane > MAX_LANE || tapKeys.count(key) || slideKeys.count(key))
+				continue;
+
+			Note n(NoteType::Tap, note.tick, lane, note.width);
+			n.flick = flick.type;
+			n.ID = nextID++;
 			notes[n.ID] = n;
 		}
 
@@ -238,7 +260,8 @@ namespace MikuMikuWorld
 						}
 						else
 						{
-							n.flick = flicks.find(key) != flicks.end() ? flicks[key] : FlickType::None;
+							const auto flick = flicks.find(key);
+							n.flick = flick != flicks.end() ? flick->second.type : FlickType::None;
 							n.friction = frictions.find(noteKey(note)) != frictions.end();
 							hold.endType = hiddenHolds.find(noteKey(note)) != hiddenHolds.end() ? HoldNoteType::Hidden : HoldNoteType::Normal;
 						}

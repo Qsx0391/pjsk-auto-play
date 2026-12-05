@@ -114,7 +114,7 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
         if (note.flick == MMW::FlickType::None) {
             executor.TouchTap(note.offset, pos, kTapDuration);
         } else {
-            executor.TouchSlide(note.offset + kSlideDelay, pos,
+            executor.TouchSlide(note.offset, pos,
                                 pos + cv::Point{0, kSlideMoveDY},
                                 kSlideDuration, kSlideStepDelay, 1.0, 1.0);
         }
@@ -228,9 +228,11 @@ void AutoPlayer::UpdateFrame() {
 
 void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
                               Milliseconds hit_delay, TimePoint base_time) const {
-    const auto earliest = Now() - (note.IsHoldEnd() ? kHoldDelay : 0ms);
-    const auto hit_offset = std::max(note.hit_time + hit_delay, earliest) - base_time;
-    if (note.IsHoldEnd() && note.is_slide) {
+    const bool is_hold_end = note.IsHoldEnd();
+    const auto earliest = Now() - (is_hold_end ? kHoldDelay : 0ms);
+    const auto hit_offset =
+        std::max(note.hit_time + hit_delay + note.SlideDelay(), earliest) - base_time;
+    if (is_hold_end && note.is_slide) {
         TouchTaskStream task_stream;
         task_stream.AddTask(hit_offset + kHoldDelay, TouchAction::Down,
                             note.hit_pos);
@@ -243,7 +245,7 @@ void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
         executor.TouchSlide(hit_offset, note.hit_pos,
                             note.hit_pos + cv::Point{0, kSlideMoveDY},
                             kSlideDuration, kSlideStepDelay, 1.0, 1.0);
-    } else if (note.IsHoldEnd()) {
+    } else if (is_hold_end) {
         executor.TouchTap(hit_offset + kHoldDelay, note.hit_pos,
                           -kHoldDelay);
     } else {
