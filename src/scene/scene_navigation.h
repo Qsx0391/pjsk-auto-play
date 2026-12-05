@@ -9,13 +9,18 @@
 
 namespace psh {
 
-enum class SceneExit { Left, Interrupted, TimedOut };
+enum class SceneExit { Left, Interrupted, TimedOut, ReachedDestination };
 
-inline SceneExit WaitForSceneExit(
+struct SceneExitResult {
+    SceneExit status;
+    std::shared_ptr<const Scene> destination{};
+};
+
+inline SceneExitResult WaitForSceneExit(
     const Scene& source, const std::function<cv::Mat()>& capture,
     const std::atomic_bool& running, const std::function<bool()>& should_interrupt,
     const std::function<void()>& tap, std::chrono::milliseconds timeout,
-    int max_attempts) {
+    int max_attempts, const std::vector<SceneId>& destinations = {}) {
     using namespace std::chrono;
     using Clock = SceneStability::Clock;
     const auto deadline = Clock::now() + timeout;
@@ -28,24 +33,29 @@ inline SceneExit WaitForSceneExit(
     while (!interrupted()) {
         const auto image = capture();
         if (interrupted()) {
-            return SceneExit::Interrupted;
+            return {SceneExit::Interrupted};
+        }
+        if (!image.empty() && !destinations.empty()) {
+            if (auto destination = Scenes::MatchScene(destinations, image)) {
+                return {SceneExit::ReachedDestination, std::move(destination)};
+            }
         }
         const bool matches = !image.empty() && source.Check(image);
         const auto now = Clock::now();
         if (now >= deadline) {
-            return SceneExit::TimedOut;
+            return {SceneExit::TimedOut};
         }
         if (image.empty()) {
             stability.Reset();
         } else {
             stability.Observe(matches ? source.id : SceneId::Count, now);
             if (!matches && stability.IsStableFor(200ms, now)) {
-                return SceneExit::Left;
+                return {SceneExit::Left};
             }
             if (matches && tap && attempts < max_attempts && now >= next_attempt &&
                 (attempts == 0 || stability.IsStableFor(200ms, now))) {
                 if (interrupted()) {
-                    return SceneExit::Interrupted;
+                    return {SceneExit::Interrupted};
                 }
                 tap();
                 ++attempts;
@@ -57,7 +67,7 @@ inline SceneExit WaitForSceneExit(
             break;
         }
     }
-    return SceneExit::Interrupted;
+    return {SceneExit::Interrupted};
 }
 
 } // namespace psh

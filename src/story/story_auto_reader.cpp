@@ -110,11 +110,11 @@ bool StoryAutoReader::Navigate(const Scene& source, SceneItem button) {
     const auto result = WaitForSceneExit(
         source, [this] { return frame_ = screen_.GetFrame().img; }, run_flag_,
         [] { return false; }, [&] { Tap(source, button); }, kButtonTimeout, 30);
-    if (result == SceneExit::TimedOut) {
+    if (result.status == SceneExit::TimedOut) {
         spdlog::warn("Auto read timed out after tapping '{}' in '{}'",
                      GetSceneItemName(button).toStdString(), source.name.toStdString());
     }
-    return result == SceneExit::Left;
+    return result.status == SceneExit::Left;
 }
 
 bool StoryAutoReader::OpenStory(const Scene& list) {

@@ -289,11 +289,17 @@ void AutoPlayer::MainLoop() {
         const auto interrupted = [&] { return !running(); };
 
         std::uint64_t completed_rounds = 0;
-        int button_attempts = 3;
+        const auto destinations = mode_ == PlayMode::kSolo
+            ? std::vector<SceneId>{} : std::vector{SceneId::MultiRoomDisbanded};
+        const std::vector<SceneId> no_destinations;
+        std::shared_ptr<const Scene> pending_scene;
         while (running()) {
             SceneStability stability(interrupted);
-            const auto scene = stability.WaitForMatch(candidates, capture, 15s);
+            const auto scene = pending_scene
+                ? std::exchange(pending_scene, nullptr)
+                : stability.WaitForMatch(candidates, capture, 15s);
             std::optional<SceneItem> button;
+            int button_attempts = 3;
             if (scene && !interrupted()) {
                 spdlog::info("Detected scene: {}", scene->name.toStdString());
                 switch (scene->id) {
@@ -391,14 +397,23 @@ void AutoPlayer::MainLoop() {
                         }
                     }
                     capture();
-                    if (interrupted() || !scene->Check(frame_.img)) {
-                        break;
+                    if (interrupted()) {
+                        return;
+                    }
+                    pending_scene = Scenes::MatchScene(destinations, frame_.img);
+                    if (pending_scene || !scene->Check(frame_.img)) {
+                        continue;
                     }
                     if (running()) {
                         touch_.TouchTap(scene->GetButton(kMultiDifficultyButtons[index]));
                     }
-                    if (WaitForSceneExit(*scene, capture, run_flag_, interrupted, {}, 1s, 0)
-                        == SceneExit::Left) {
+                    const auto exit = WaitForSceneExit(
+                        *scene, capture, run_flag_, interrupted, {}, 1s, 0, destinations);
+                    if (exit.status == SceneExit::Interrupted) {
+                        return;
+                    }
+                    if (exit.status != SceneExit::TimedOut) {
+                        pending_scene = exit.destination;
                         continue;
                     }
                     button = SceneItem::Confirm;
@@ -414,12 +429,15 @@ void AutoPlayer::MainLoop() {
                     if (button) {
                         tap = [&] { touch_.TouchTap(scene->GetButton(*button)); };
                     }
-                    SceneExit result;
+                    const auto& exit_destinations = scene->id == SceneId::MultiRoomDisbanded
+                        ? no_destinations : destinations;
+                    SceneExitResult result;
                     do {
                         result = WaitForSceneExit(*scene, capture, run_flag_, interrupted, tap, 30s,
-                                                  button_attempts);
-                    } while (!button && result == SceneExit::TimedOut);
-                    if (result == SceneExit::TimedOut) {
+                                                  button_attempts, exit_destinations);
+                    } while (!button && result.status == SceneExit::TimedOut);
+                    pending_scene = std::move(result.destination);
+                    if (result.status == SceneExit::TimedOut) {
                         spdlog::warn("Auto play timed out leaving scene '{}'", scene->name.toStdString());
                         return;
                     }
