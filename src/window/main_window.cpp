@@ -8,6 +8,8 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFutureWatcher>
 #include <QLineEdit>
 #include <QComboBox>
 #include <QSettings>
@@ -25,17 +27,24 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QtConcurrentRun>
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 #include "player/display_manager.h"
 #include "scene/scene_editor.h"
+#include "sus/trajectory_plot.h"
 
 namespace {
 
 constexpr int kMultiMaxLevelModeIndex = 2;
 constexpr int kDefaultMultiMaxLevel = 30;
+
+struct TrajectoryExportResult {
+    QString error;
+    int page_count = 0;
+};
 
 QSpinBox* CreateLoopCountSpin(QWidget* parent) {
     auto* spin = new psh::NoWheelWidget<QSpinBox>(parent);
@@ -407,7 +416,11 @@ void MainWindow::SetupUi() {
     auto sus_buttons_layout = new QHBoxLayout();
     sus_buttons_layout->addWidget(sus_refresh_songs_button_);
     sus_buttons_layout->addWidget(sus_reload_button_);
+    sus_export_trajectory_button_ = new QPushButton("导出轨迹图", this);
+    sus_buttons_layout->addWidget(sus_export_trajectory_button_);
     sus_layout->addLayout(sus_buttons_layout);
+    connect(sus_export_trajectory_button_, &QPushButton::clicked,
+            this, &MainWindow::OnExportSusTrajectoryClicked);
 
     left_layout->addWidget(sus_group);
 
@@ -441,7 +454,7 @@ void MainWindow::SetupUi() {
     main_splitter_->addWidget(right_widget);
     main_splitter_->setStretchFactor(0, 0);
     main_splitter_->setStretchFactor(1, 1);
-    main_splitter_->setSizes({400, 600});
+    main_splitter_->setSizes({440, 560});
 
     setWindowTitle("PJSK Auto Play");
     setMinimumSize(900, 600);
@@ -750,6 +763,45 @@ void MainWindow::OnSusLoadByNameClicked() {
     }
     status_label_->setText("状态: 正在按歌名加载...");
     psh::SusLoader::LoadSusByName(song, "", false, false);
+}
+
+void MainWindow::OnExportSusTrajectoryClicked() {
+    const auto sus_path = QFileDialog::getOpenFileName(
+        this, "选择 SUS 谱面", {}, "SUS 谱面 (*.sus)");
+    if (sus_path.isEmpty()) return;
+
+    const QFileInfo sus_info(sus_path);
+    const auto default_path = sus_info.dir().filePath(sus_info.completeBaseName() + "-轨迹.png");
+    auto png_path = QFileDialog::getSaveFileName(
+        this, "保存轨迹图", default_path, "PNG 图片 (*.png)");
+    if (png_path.isEmpty()) return;
+    if (QFileInfo(png_path).suffix().isEmpty()) png_path += ".png";
+
+    sus_export_trajectory_button_->setEnabled(false);
+    statusBar()->showMessage("正在导出轨迹图…");
+    auto* watcher = new QFutureWatcher<TrajectoryExportResult>(this);
+    connect(watcher, &QFutureWatcher<TrajectoryExportResult>::finished, this,
+            [this, watcher, png_path] {
+        watcher->deleteLater();
+        sus_export_trajectory_button_->setEnabled(true);
+        const auto result = watcher->result();
+        if (result.error.isEmpty()) {
+            statusBar()->showMessage(QStringLiteral("已导出 %1 张轨迹图，首张保存到 %2")
+                                         .arg(result.page_count).arg(png_path), 6000);
+        } else {
+            statusBar()->clearMessage();
+            QMessageBox::warning(this, "轨迹图导出失败", result.error);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([sus_path, png_path] {
+        TrajectoryExportResult result;
+        try {
+            result.error = ExportSusTrajectoryPlot(sus_path, png_path, &result.page_count);
+        } catch (const std::exception& error) {
+            result.error = QStringLiteral("导出轨迹图时出错。%1").arg(QString::fromUtf8(error.what()));
+        }
+        return result;
+    }));
 }
 
 void MainWindow::OnSusMatchSongChanged(int index) {

@@ -7,13 +7,19 @@
 
 #include "common/time_utils.h"
 
+namespace MikuMikuWorld {
+struct SUS;
+}
+
 namespace psh {
 
 struct NoteTouch {
     Milliseconds offset{};
+    int tick{};
     float lane;
     bool friction;
     MikuMikuWorld::FlickType flick;
+    float half_width{};
 };
 
 struct HoldStepTouch {
@@ -32,6 +38,10 @@ struct ScoreTouch {
     std::vector<HoldTouch> holds;
 };
 
-ScoreTouch ScoreToTouch(const MikuMikuWorld::Score& score);
+MikuMikuWorld::Score ConvertSusToScore(const MikuMikuWorld::SUS& sus);
+ScoreTouch ScoreToTouch(const MikuMikuWorld::Score& score,
+                        std::vector<HoldTouch>* authored_holds = nullptr);
+std::chrono::duration<double, std::milli> EstimateSusHitDelay(
+    const MikuMikuWorld::Score& score, int note_tick, Milliseconds nominal_delay);
 
 } // namespace psh

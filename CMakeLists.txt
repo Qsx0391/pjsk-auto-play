@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Concurrent)
 find_package(OpenCV REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(Tesseract REQUIRED)
@@ -42,7 +42,9 @@ set(HEADERS
         
         "src/story/story_auto_reader.h"
 
+        "src/sus/hold_trajectory.h"
         "src/sus/score_touch.h"
+        "src/sus/trajectory_plot.h"
         "src/sus/sus_loader.h"
 
         "src/test/psh_test.hpp"
@@ -64,6 +66,7 @@ set(SOURCES
         "src/ocr/ocr_utils.cpp"
 
         "src/player/auto_player.cpp"
+        "src/player/auto_player_playback.cpp"
         "src/player/display_manager.cpp"
         "src/player/note_finder.cpp" 
         "src/player/note_sample.cpp" 
@@ -77,7 +80,9 @@ set(SOURCES
 
         "src/story/story_auto_reader.cpp"
         
+        "src/sus/hold_trajectory.cpp"
         "src/sus/score_touch.cpp"
+        "src/sus/trajectory_plot.cpp"
         "src/sus/sus_loader.cpp"
 
         "src/touch/i_touch.cpp"
@@ -109,6 +114,7 @@ target_link_libraries(${PROJECT_NAME}
         PRIVATE
         Qt6::Widgets
         Qt6::Network
+        Qt6::Concurrent
         ${OpenCV_LIBS}
         spdlog::spdlog_header_only
         Tesseract::libtesseract

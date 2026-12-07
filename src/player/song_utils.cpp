@@ -1,5 +1,7 @@
 #include "player/song_utils.h"
 
+#include <array>
+
 #include <spdlog/spdlog.h>
 
 #include "scene/scenes.h"
@@ -8,6 +10,24 @@
 
 namespace psh {
 namespace {
+
+constexpr double kSongNameScale = 2.0;
+
+const std::array<cv::Vec3b, static_cast<int>(SongDifficulty::Count)> kDifficultyColors = {
+	cv::Vec3b{119, 221,  17}, // Easy
+	cv::Vec3b{255, 204,  51}, // Normal
+	cv::Vec3b{  0, 204, 255}, // Hard
+	cv::Vec3b{119,  68, 255}, // Expert
+	cv::Vec3b{255,  51, 204}, // Master
+	cv::Vec3b{247, 130, 235}  // Append
+};
+
+const std::array<cv::Vec3b, static_cast<int>(SongStatus::Count)> kSongStatusColors = {
+	cv::Vec3b{102,  68,  68}, // Unplayed
+	cv::Vec3b{113, 226, 254}, // Clear
+	cv::Vec3b{251, 170, 255}, // Full Combo
+	cv::Vec3b{206, 204,  19}  // All Perfect
+};
 
 bool HasDifficultyBadge(const cv::Mat& image, cv::Point center, const cv::Vec3b& color) {
     // Sample the upper rim and compare hue so the selected badge can be lighter.

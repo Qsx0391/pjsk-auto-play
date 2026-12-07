@@ -26,10 +26,10 @@
         ]
     },
     "check": {
-        "height": 29,
-        "width": 204,
-        "x": 476,
-        "y": 157
+        "height": 48,
+        "width": 51,
+        "x": 914,
+        "y": 628
     },
     "points": {
         "difficulty": [
@@ -38,5 +38,6 @@
         ]
     },
     "rects": {
-    }
+    },
+    "version": 1
 }

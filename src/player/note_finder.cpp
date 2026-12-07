@@ -1,12 +1,28 @@
 #include "player/note_finder.h"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 #include "common/cv_utils.h"
 #include "scene/scenes.h"
 
 namespace {
+
+constexpr int kTapColorDelta = 6;
+constexpr int kHoldColorDelta = 20;
+
+const std::array<cv::Vec3b, static_cast<int>(psh::NoteColor::Count)> kNoteColors = {
+	cv::Vec3b{255, 243, 243}, // Blue
+	cv::Vec3b{251, 255, 243}, // Green
+	cv::Vec3b{247, 239, 255}, // Red
+	cv::Vec3b{203, 251, 255}  // Yellow
+};
+
+const std::array<cv::Vec3b, static_cast<int>(psh::HoldColor::Count)> kHoldColors = {
+	cv::Vec3b{180, 189, 112}, // Green
+	cv::Vec3b{176, 190, 178}  // Yellow
+};
 
 cv::Point CenterOf(const cv::Rect &rect) { return (rect.tl() + rect.br()) / 2; }
 
