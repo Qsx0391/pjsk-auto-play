@@ -355,16 +355,32 @@ void AutoPlayer::MainLoop() {
                     }
                     break;
                 case SceneId::MultiSongConfirm: {
-                    MultiSongLevels recognized{};
+                    // 用曲库的等级选难度，个别数字识别失败也不影响
+                    MultiSongLevels levels{};
+                    std::optional<SusLoader::SongInfo> song;
                     if (pc_.max_level || pc_.sus_mode) {
-                        recognized = ReadMultiSongLevels(frame_.img);
+                        const MultiSongLevels recognized = ReadMultiSongLevels(frame_.img);
+                        std::string levels_str;
+                        SusLoader::DifficultyLevels observed;
+                        for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
+                            levels_str += fmt::format(" {}={}", kDifficultyStrs[i].toStdString(),
+                                                      recognized[i] ? std::to_string(*recognized[i]) : "?");
+                            if (recognized[i]) {
+                                observed.insert(kDifficultyStrs[i], *recognized[i]);
+                            }
+                        }
+                        spdlog::info("Recognized levels:{}", levels_str);
+                        song = SusLoader::IdentifySong(
+                            GetSongNameImg(frame_.img, scene->GetArea(SceneItem::SongName)),
+                            observed);
+                        levels = song ? LevelsFromMap(song->levels) : recognized;
                     }
 
                     std::optional<SongDifficulty> selected = pc_.max_diff;
                     if (pc_.max_level) {
-                        selected = SelectMultiDifficultyByLevel(recognized, *pc_.max_level);
+                        selected = SelectMultiDifficultyByLevel(levels, *pc_.max_level);
                         if (!selected) {
-                            spdlog::warn("No recognized difficulty at or below level {}; using Hard",
+                            spdlog::warn("No difficulty at or below level {}; using Hard",
                                          *pc_.max_level);
                         }
                     } else if (pc_.auto_select) {
@@ -378,24 +394,16 @@ void AutoPlayer::MainLoop() {
 
                     const auto index = static_cast<std::size_t>(selected.value_or(SongDifficulty::kHard));
                     if (pc_.max_level && selected) {
-                        spdlog::info("Selected {} level {} (maximum {})",
-                                     kDifficultyStrs[index].toStdString(),
-                                     *recognized[index], *pc_.max_level);
+                        spdlog::info("Selected {} level {} (maximum {}, levels from {})",
+                                     kDifficultyStrs[index].toStdString(), *levels[index],
+                                     *pc_.max_level, song ? "song database" : "screen");
                     }
                     if (pc_.sus_mode) {
                         // Keep this round tied to its own request, even when it must use CV.
                         multi_sus_request_.emplace();
-                        if (selected && recognized[index]) {
-                            const auto song_name_img = GetSongNameImg(
-                                frame_.img, scene->GetArea(SceneItem::SongName));
-                            SusLoader::DifficultyLevels observed;
-                            for (std::size_t i = 0; i < recognized.size(); ++i) {
-                                if (recognized[i]) {
-                                    observed.insert(kDifficultyStrs[i], *recognized[i]);
-                                }
-                            }
-                            multi_sus_request_ = SusLoader::LoadSusByImg(
-                                song_name_img, kDifficultyStrs[index], false, false, std::move(observed));
+                        if (song) {
+                            multi_sus_request_ =
+                                SusLoader::LoadSusBySong(*song, kDifficultyStrs[index]);
                         }
                     }
                     capture();

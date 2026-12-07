@@ -7,6 +7,8 @@
 #include <vector>
 #include <optional>
 
+#include <QHash>
+#include <QString>
 #include <opencv2/opencv.hpp>
 
 #include "player/auto_play_constant.h"
@@ -21,6 +23,8 @@ std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img);
 using MultiSongLevels = std::array<std::optional<int>, static_cast<int>(SongDifficulty::Count)>;
 // Indexed by SongDifficulty. Missing or unreadable levels are nullopt.
 MultiSongLevels ReadMultiSongLevels(const cv::Mat& img);
+// Keyed by kDifficultyStrs.
+MultiSongLevels LevelsFromMap(const QHash<QString, int>& levels);
 
 inline constexpr std::array kMultiDifficultyButtons{
     SceneItem::Easy, SceneItem::Normal, SceneItem::Hard,

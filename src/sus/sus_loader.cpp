@@ -63,41 +63,63 @@ void SusLoader::LoadSusByName(const QString& song_name,
 
 std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusByImg(
     const cv::Mat& song_name_img, const QString& difficulty, bool force_download,
-    bool exact_match, std::optional<DifficultyLevels> observed_levels) {
+    bool exact_match) {
     auto& inst = Instance();
-    if (inst.is_loading_.exchange(true)) {
+    return inst.StartLoad([&inst, song_name_img, difficulty, force_download,
+                           exact_match]() -> std::shared_ptr<SusResult> {
+        const QString song_name = ExtractSongNameFromImage(song_name_img);
+        if (song_name.isEmpty()) {
+            spdlog::error("SusLoader: OCR failed to extract song name");
+            return nullptr;
+        }
+        return inst.LoadSusImpl(song_name, difficulty, force_download, exact_match);
+    });
+}
+
+std::optional<SusLoader::SongInfo> SusLoader::IdentifySong(
+    const cv::Mat& song_name_img, const DifficultyLevels& observed_levels) {
+    if (observed_levels.isEmpty()) {
+        spdlog::warn("SusLoader: no multiplayer levels available to verify song");
+        return std::nullopt;
+    }
+    const QString song_name = ExtractSongNameFromImage(song_name_img);
+    if (song_name.isEmpty()) {
+        spdlog::error("SusLoader: OCR failed to extract song name");
+        return std::nullopt;
+    }
+    return Instance().FindSong(song_name, false, observed_levels);
+}
+
+std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusBySong(
+    const SongInfo& song, const QString& difficulty) {
+    auto& inst = Instance();
+    return inst.StartLoad(
+        [&inst, song, difficulty] { return inst.LoadChartImpl(song, difficulty, false); });
+}
+
+std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::StartLoad(
+    std::function<std::shared_ptr<SusResult>()> work) {
+    if (is_loading_.exchange(true)) {
         spdlog::warn("SusLoader: load already in progress, ignoring request");
         return {};
     }
     std::promise<std::shared_ptr<SusResult>> promise;
     auto result = promise.get_future().share();
-    emit inst.LoadStarted();
-    std::thread load_thread([&inst, song_name_img, difficulty, force_download, exact_match,
-                             observed_levels = std::move(observed_levels),
+    emit LoadStarted();
+    std::thread load_thread([this, work = std::move(work),
                              promise = std::move(promise)]() mutable {
-        Finalizer guard([&inst]() { inst.is_loading_.store(false); });
+        Finalizer guard([this]() { is_loading_.store(false); });
         {
-            std::lock_guard<std::mutex> lk(inst.sus_mutex_);
-            inst.sus_.reset();
+            std::lock_guard<std::mutex> lk(sus_mutex_);
+            sus_.reset();
         }
-        std::shared_ptr<SusResult> sus;
-        if (observed_levels && observed_levels->isEmpty()) {
-            spdlog::warn("SusLoader: no multiplayer levels available to verify song");
-        } else {
-            const QString song_name = ExtractSongNameFromImage(song_name_img);
-            if (song_name.isEmpty()) {
-                spdlog::error("SusLoader: OCR failed to extract song name");
-            } else {
-                sus = inst.LoadSusImpl(song_name, difficulty, force_download, exact_match,
-                                       observed_levels.value_or(DifficultyLevels{}));
-            }
-        }
+        auto sus = work();
         {
-            std::lock_guard<std::mutex> lk(inst.sus_mutex_);
-            inst.sus_ = sus;
+            std::lock_guard<std::mutex> lk(sus_mutex_);
+            sus_ = sus;
         }
         promise.set_value(sus);
-        emit inst.LoadFinished();
+        emit LoadFinished();
     });
     load_thread.detach();
     return result;
@@ -448,7 +470,16 @@ std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
 
 std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
     const QString& song_name, const QString& difficulty, bool force_download,
-    bool exact_match, const DifficultyLevels& observed_levels) {
+    bool exact_match) {
+    const auto selected = FindSong(song_name, exact_match, {});
+    if (!selected) {
+        return nullptr;
+    }
+    return LoadChartImpl(*selected, difficulty, force_download);
+}
+
+std::optional<SusLoader::SongInfo> SusLoader::FindSong(
+    const QString& song_name, bool exact_match, const DifficultyLevels& observed_levels) {
     // 搜索歌曲
     auto matches = SearchSongByName(song_name, exact_match);
     if (!exact_match) {
@@ -457,12 +488,34 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
     if (matches.empty()) {
         spdlog::error("SusLoader: cannot find song for query: {}",
                       song_name.toUtf8().constData());
-        return nullptr;
+        return std::nullopt;
     }
     const auto& [selected, sim] = matches.front();
     spdlog::info("SusLoader: selected song: {} (id={}, sim={:.2f})",
                  selected.title.toUtf8().constData(), selected.id, sim);
 
+    for (auto it = observed_levels.constBegin(); it != observed_levels.constEnd(); ++it) {
+        const int expected = selected.levels.value(it.key());
+        if (expected <= 0) {
+            spdlog::warn("SusLoader: missing {} play level for {}; refresh the songs cache",
+                         it.key().toStdString(), selected.title.toStdString());
+            return std::nullopt;
+        }
+        if (expected != it.value()) {
+            spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
+                         selected.title.toStdString(), it.key().toStdString(), expected, it.value());
+            return std::nullopt;
+        }
+    }
+    if (!observed_levels.isEmpty()) {
+        spdlog::info("SusLoader: verified {} against {} multiplayer levels",
+                     selected.title.toStdString(), observed_levels.size());
+    }
+    return selected;
+}
+
+std::shared_ptr<SusLoader::SusResult> SusLoader::LoadChartImpl(
+    const SongInfo& selected, const QString& difficulty, bool force_download) {
     // 校验难度
     if (difficulty.isEmpty()) {
         return nullptr;
@@ -475,24 +528,6 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
                       difficulty.toUtf8().constData(),
                       list.join(", ").toUtf8().constData());
         return nullptr;
-    }
-
-    for (auto it = observed_levels.constBegin(); it != observed_levels.constEnd(); ++it) {
-        const int expected = selected.levels.value(it.key());
-        if (expected <= 0) {
-            spdlog::warn("SusLoader: missing {} play level for {}; refresh the songs cache",
-                         it.key().toStdString(), selected.title.toStdString());
-            return nullptr;
-        }
-        if (expected != it.value()) {
-            spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
-                         selected.title.toStdString(), it.key().toStdString(), expected, it.value());
-            return nullptr;
-        }
-    }
-    if (!observed_levels.isEmpty()) {
-        spdlog::info("SusLoader: verified {} against {} multiplayer levels",
-                     selected.title.toStdString(), observed_levels.size());
     }
 
     // 若不强制下载，则先看文件是否已存在
