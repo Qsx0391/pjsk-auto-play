@@ -21,13 +21,22 @@ bool MumuLibLoader::Init(const std::filesystem::path& mumu_path) {
     MumuLibLoader& inst = Instance();
     std::lock_guard<std::mutex> lock(inst.init_mutex_);
     if (!inst.inited_) {
-        auto lib_path = mumu_path / "shell" / "sdk" / "external_renderer_ipc";
-        auto new_lib_path = mumu_path / "nx_device" / "12.0" / "shell" / "sdk" /
-                            "external_renderer_ipc.dll";
-        HMODULE hlib;
-        if (!(hlib = LoadLibraryW(lib_path.c_str())) &&
-            !(hlib = LoadLibraryW(new_lib_path.c_str()))) {
-            spdlog::error("Failed to load library from {}", lib_path.string());
+        // MuMu 12: shell/sdk; MuMu nx: nx_main/sdk or nx_device/<android ver>/shell/sdk
+        std::vector<std::filesystem::path> candidates = {
+            mumu_path / "shell" / "sdk", mumu_path / "nx_main" / "sdk"};
+        std::error_code ec;
+        for (const auto& entry :
+             std::filesystem::directory_iterator(mumu_path / "nx_device", ec)) {
+            candidates.push_back(entry.path() / "shell" / "sdk");
+        }
+        HMODULE hlib = nullptr;
+        for (const auto& dir : candidates) {
+            hlib = LoadLibraryW((dir / "external_renderer_ipc.dll").c_str());
+            if (hlib) break;
+        }
+        if (!hlib) {
+            spdlog::error("Failed to load external_renderer_ipc.dll under {}",
+                          mumu_path.string());
             return false;
         }
         inst.hlib_ = hlib;
