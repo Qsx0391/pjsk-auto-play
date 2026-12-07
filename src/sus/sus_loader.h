@@ -52,8 +52,12 @@ public:
                               bool exact_match = false);
     static std::shared_future<std::shared_ptr<SusResult>> LoadSusByImg(
         const cv::Mat& song_name_img, const QString& difficulty,
-        bool force_download = false, bool exact_match = false,
-        std::optional<DifficultyLevels> observed_levels = std::nullopt);
+        bool force_download = false, bool exact_match = false);
+    // 没有可核对的等级或等级不符时返回空
+    static std::optional<SongInfo> IdentifySong(const cv::Mat& song_name_img,
+                                                const DifficultyLevels& observed_levels);
+    static std::shared_future<std::shared_ptr<SusResult>> LoadSusBySong(
+        const SongInfo& song, const QString& difficulty);
     static std::shared_ptr<SusResult> GetSus();
 
     static void RefreshSongsCache();
@@ -104,8 +108,13 @@ private:
     std::shared_ptr<SusLoader::SusResult> LoadSusImpl(const QString& song_name,
                                                       const QString& difficulty,
                                                       bool force_download,
-                                                      bool exact_match,
-                                                      const DifficultyLevels& observed_levels = {});
+                                                      bool exact_match);
+    std::optional<SongInfo> FindSong(const QString& song_name, bool exact_match,
+                                     const DifficultyLevels& observed_levels);
+    std::shared_ptr<SusResult> LoadChartImpl(const SongInfo& selected, const QString& difficulty,
+                                             bool force_download);
+    std::shared_future<std::shared_ptr<SusResult>> StartLoad(
+        std::function<std::shared_ptr<SusResult>()> work);
 
     QString MakeSafeFileName(const QString& base) const;
     QByteArray FetchUrlWithRetry(const QUrl& url) const;

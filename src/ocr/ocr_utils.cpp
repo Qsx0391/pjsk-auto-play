@@ -163,7 +163,11 @@ std::vector<std::optional<int>> ExtractNumbersFromImages(const std::vector<cv::M
         if (!raw || tess.MeanTextConf() < kMinConfidence) {
             continue;
         }
-        const auto text = QString::fromUtf8(raw.get()).trimmed();
+        auto text = QString::fromUtf8(raw.get()).trimmed();
+        // jpn 模型会把粗体的 1 读成长音符等横竖线，白名单对它无效
+        static const QRegularExpression one_like(QStringLiteral("[ー一－—|lIｌＩ丨]"));
+        text.replace(one_like, QStringLiteral("1"));
+        text.remove(QLatin1Char(' '));
         if (digits.match(text).hasMatch()) {
             bool ok = false;
             const int number = text.toInt(&ok);

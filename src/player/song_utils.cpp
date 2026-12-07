@@ -150,6 +150,17 @@ MultiSongLevels ReadMultiSongLevels(const cv::Mat& img) {
     return levels;
 }
 
+MultiSongLevels LevelsFromMap(const QHash<QString, int>& levels) {
+    MultiSongLevels result{};
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const int level = levels.value(kDifficultyStrs[i]);
+        if (level > 0) {
+            result[i] = level;
+        }
+    }
+    return result;
+}
+
 std::optional<SongDifficulty> SelectMultiDifficultyByLevel(
     const MultiSongLevels& levels, int max_level) {
     std::optional<SongDifficulty> selected;
