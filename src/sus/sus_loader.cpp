@@ -651,8 +651,10 @@ QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url, std::chrono::mi
     int last_qnet_error = 0;
     for (int attempt = 1; attempt <= max_attempts; ++attempt) {
         QNetworkRequest req(url);
+        // storage.sekai.best 要求 UA 以 Mozilla/5.0 开头且带 Accept（Qt 默认不发送），否则返回 403
         req.setHeader(QNetworkRequest::UserAgentHeader,
-                      QStringLiteral("pjsk-auto-play/1.0"));
+                      QStringLiteral("Mozilla/5.0 pjsk-auto-play/1.0"));
+        req.setRawHeader("Accept", "*/*");
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setTransferTimeout(timeout);
