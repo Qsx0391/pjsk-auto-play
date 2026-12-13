@@ -8,6 +8,7 @@
 #include <future>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <optional>
 
@@ -109,18 +110,21 @@ private:
                                                       const QString& difficulty,
                                                       bool force_download,
                                                       bool exact_match);
-    std::optional<SongInfo> FindSong(const QString& song_name, bool exact_match,
-                                     const DifficultyLevels& observed_levels);
+    std::optional<SongInfo> FindSong(const QString& song_name, const QString& difficulty,
+                                     bool exact_match, const DifficultyLevels& observed_levels);
     std::shared_ptr<SusResult> LoadChartImpl(const SongInfo& selected, const QString& difficulty,
                                              bool force_download);
     std::shared_future<std::shared_ptr<SusResult>> StartLoad(
         std::function<std::shared_ptr<SusResult>()> work);
 
     QString MakeSafeFileName(const QString& base) const;
-    QByteArray FetchUrlWithRetry(const QUrl& url) const;
+    QByteArray FetchUrlWithRetry(const QUrl& url,
+                                 std::chrono::milliseconds timeout = std::chrono::seconds{10},
+                                 const QString& http_cache_dir = {}) const;
 
     std::vector<SongInfo> songs_;
     std::mutex songs_mutex_;
+    std::mutex refresh_mutex_;
     std::shared_ptr<SusResult> sus_;
     std::mutex sus_mutex_;
     std::atomic<bool> is_loading_ = false;
