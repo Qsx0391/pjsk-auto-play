@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <QPushButton>
 #include <QLabel>
+#include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QGroupBox>
 #include <QFormLayout>
@@ -77,7 +78,6 @@ private:
     void ShowNotification(const QString& message);
     void SetPlaySettingsEnabled(bool enabled);
     PlayConfig GetPlayConfig() const;
-    SpeedFactor GetCurrentSpeedFactor() const;
     PlayMode GetCurrentPlayMode() const;
 
     // UI elements
@@ -88,7 +88,7 @@ private:
     QSpinBox *cv_hit_delay_spin_;
     QSpinBox *sus_hit_delay_spin_;
     QSpinBox *sample_freq_spin_;
-    QComboBox *speed_factor_combo_;
+    QDoubleSpinBox *speed_factor_spin_;
     QComboBox *play_mode_combo_;
     QSpinBox *play_loop_count_spin_;
     QCheckBox *img_show_checkbox_;

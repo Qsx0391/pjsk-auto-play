@@ -56,6 +56,15 @@ NoteFinder::NoteFinder(NoteTimeEstimator& estimator, const Scene& scene)
                                  scene.name.toStdString() + "'");
     }
 
+    const int width_delta = track_bottom_.length - track_top_.length;
+    if (width_delta <= 0 || track_top_.length <= 0) {
+        throw std::runtime_error("Invalid track perspective in scene '" +
+                                 scene.name.toStdString() + "'");
+    }
+    // All timing coordinates are relative to the top of the track.
+    const double height = track_bottom_.pos.y - track_top_.pos.y;
+    vanishing_row_ = -height * track_top_.length / width_delta;
+
     auto build_mask = [](const HorizontalSegment& upper, const HorizontalSegment& lower, cv::Rect& area, cv::Mat& mask) {
         const int left = std::min(upper.Left().x, lower.Left().x);
         const int right = std::max(upper.Right().x, lower.Right().x);
@@ -168,7 +177,7 @@ HorizontalSegment NoteFinder::TrackLineOf(int line_y) const {
 }
 
 Milliseconds NoteFinder::EstimateHitTimeFromTrackRow(int row) const {
-    return estimator_.EstimateHitTime(row, hit_line_.pos.y - track_area_.y);
+    return estimator_.EstimateHitTime(row, hit_line_.pos.y - track_area_.y, vanishing_row_);
 }
 
 } // namespace psh

@@ -58,6 +58,7 @@ private:
     std::vector<std::vector<cv::Point>> note_contours_;
     HorizontalSegment track_top_;
     HorizontalSegment track_bottom_;
+    double vanishing_row_;
     int note_entry_y_ = 0;
     cv::Rect track_area_;
     cv::Rect check_area_;

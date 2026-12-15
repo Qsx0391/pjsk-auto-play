@@ -180,12 +180,9 @@ void MainWindow::LoadSettings() {
         settings.value("play/auto_sus_hit_delay", pc.auto_hit_delay).toBool();
     auto_hit_delay_checkbox_->setChecked(
         settings.value("play/auto_hit_delay", legacy_auto_hit_delay).toBool());
-    const int saved_speed_index = speed_factor_combo_->findText(
-        settings.value("play/speed_factor").toString());
-    speed_factor_combo_->setCurrentIndex(
-        saved_speed_index >= 0
-            ? saved_speed_index
-            : speed_factor_combo_->findData(static_cast<int>(pc.speed_factor)));
+    const double saved_speed = settings.value("play/speed_factor", pc.speed_factor).toDouble();
+    speed_factor_spin_->setValue(saved_speed >= kMinNoteSpeed && saved_speed <= kMaxNoteSpeed
+                                     ? saved_speed : pc.speed_factor);
     play_mode_combo_->setCurrentIndex(settings.value("play/mode", 0).toInt());
     play_loop_count_spin_->setValue(settings.value("play/loop_count", pc.loop_count).toInt());
     story_loop_count_spin_->setValue(settings.value("story/loop_count", 0).toInt());
@@ -209,7 +206,7 @@ void MainWindow::SaveSettings() {
     settings.setValue("play/cv_hit_delay", cv_hit_delay_spin_->value());
     settings.setValue("play/sus_hit_delay", sus_hit_delay_spin_->value());
     settings.setValue("play/sample_freq", sample_freq_spin_->value());
-    settings.setValue("play/speed_factor", speed_factor_combo_->currentText());
+    settings.setValue("play/speed_factor", speed_factor_spin_->value());
     settings.setValue("play/sus_mode", sus_mode_checkbox_->isChecked());
     settings.setValue("play/auto_hit_delay", auto_hit_delay_checkbox_->isChecked());
     settings.setValue("play/mode", play_mode_combo_->currentIndex());
@@ -275,11 +272,11 @@ void MainWindow::SetupUi() {
     sample_freq_spin_->setValue(50);
     config_layout->addRow("检查频率(Hz)：", sample_freq_spin_);
 
-    speed_factor_combo_ = new NoWheelWidget<QComboBox>(this);
-    speed_factor_combo_->addItem("10.00", static_cast<int>(SpeedFactor::kSpeed10x));
-    speed_factor_combo_->addItem("11.00", static_cast<int>(SpeedFactor::kSpeed11x));
-    speed_factor_combo_->addItem("12.00", static_cast<int>(SpeedFactor::kSpeed12x));
-    config_layout->addRow("流速：", speed_factor_combo_);
+    speed_factor_spin_ = new NoWheelWidget<QDoubleSpinBox>(this);
+    speed_factor_spin_->setRange(kMinNoteSpeed, kMaxNoteSpeed);
+    speed_factor_spin_->setDecimals(2);
+    speed_factor_spin_->setSingleStep(0.1);
+    config_layout->addRow("流速：", speed_factor_spin_);
 
     play_mode_combo_ = new NoWheelWidget<QComboBox>(this);
     play_mode_combo_->addItems({"单次", "单人模式", "协力模式"});
@@ -552,7 +549,7 @@ PlayConfig MainWindow::GetPlayConfig() const {
     pc.check_loop_delay = Milliseconds{1000} / sample_freq_spin_->value();
     pc.cv_hit_delay = Milliseconds{cv_hit_delay_spin_->value()};
     pc.sus_hit_delay = Milliseconds{sus_hit_delay_spin_->value()};
-    pc.speed_factor = GetCurrentSpeedFactor();
+    pc.speed_factor = speed_factor_spin_->value();
     pc.sus_mode = sus_mode_checkbox_->isChecked();
     pc.auto_hit_delay = auto_hit_delay_checkbox_->isChecked();
     pc.loop_count = play_loop_count_spin_->value();
@@ -575,10 +572,6 @@ PlayConfig MainWindow::GetPlayConfig() const {
     }
 
     return pc;
-}
-
-SpeedFactor MainWindow::GetCurrentSpeedFactor() const {
-    return static_cast<SpeedFactor>(speed_factor_combo_->currentData().toInt());
 }
 
 PlayMode MainWindow::GetCurrentPlayMode() const {
@@ -674,7 +667,7 @@ void MainWindow::ShowNotification(const QString& message) {
 void MainWindow::SetPlaySettingsEnabled(bool enabled) {
     QWidget* const settings[] = {
         cv_hit_delay_spin_, sus_hit_delay_spin_, sample_freq_spin_,
-        speed_factor_combo_, play_mode_combo_, sus_mode_checkbox_,
+        speed_factor_spin_, play_mode_combo_, sus_mode_checkbox_,
         auto_hit_delay_checkbox_, multi_mode_combo_, multi_max_diff_combo_,
         multi_max_level_spin_, multi_song_choice_combo_,
     };

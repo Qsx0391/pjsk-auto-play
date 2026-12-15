@@ -21,7 +21,6 @@
 #include "scene/scenes.h"
 #include "sus/sus_loader.h"
 #include "player/auto_play_constant.h"
-#include "player/note_time_estimator.h"
 #include "player/note_sample.h"
 
 namespace psh {
@@ -29,9 +28,9 @@ namespace psh {
 struct PlayConfig {
     int hold_cnt = 6;
     Milliseconds check_loop_delay = kDisplayDelay;
-    Milliseconds cv_hit_delay{-40};
-    Milliseconds sus_hit_delay{-30};
-    SpeedFactor speed_factor = SpeedFactor::kSpeed11x;
+    Milliseconds cv_hit_delay{-50};
+    Milliseconds sus_hit_delay{-50};
+    double speed_factor = 11.0;
     SongDifficulty max_diff = SongDifficulty::kHard;
     bool sus_mode = false;
     bool auto_hit_delay = false;
