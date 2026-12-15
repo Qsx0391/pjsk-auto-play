@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <queue>
 #include <mutex>
@@ -30,9 +31,9 @@ struct TouchTask {
 class ITouch {
 public:
     virtual ~ITouch() {}
-    virtual void TouchDown(int slot_id, cv::Point pos) = 0;
-    virtual void TouchUp(int slot_id) = 0;
-    virtual void TouchMove(int slot_id, cv::Point pos) = 0;
+    virtual bool TouchDown(int slot_id, cv::Point pos) = 0;
+    virtual bool TouchUp(int slot_id) = 0;
+    virtual bool TouchMove(int slot_id, cv::Point pos) = 0;
     virtual const std::vector<int>& GetSupportedSlots() const = 0;
 };
 
@@ -77,6 +78,8 @@ public:
 
     // All queued offsets are relative to the current base time.
     void SetBaseTime(TimePoint base_time);
+    // Install before Start. Called after a successful backend dispatch.
+    void SetDispatchObserver(std::function<void(TimePoint, TouchAction, int, cv::Point)> observer);
 
     bool Start();
     void Shutdown(bool force);
@@ -102,7 +105,7 @@ private:
 
     TouchExecutor(TouchController& touch) : touch_(touch) {}
     TimePoint GetExecuteTime(const TouchTaskStream& task) const;
-    void ProcessTouch(TouchTaskStream& task_stream, SteadyClock::time_point now);
+    void ProcessTouch(TouchTaskStream& task_stream);
     void ProcessTouchTasksLoop();
 
     TouchController& touch_;
@@ -110,8 +113,15 @@ private:
     struct TouchTaskStreamComp {
         bool operator()(const std::shared_ptr<TouchTaskStream>& lhs,
                         const std::shared_ptr<TouchTaskStream>& rhs) const {
-            return lhs->GetCurrent().offset >
-                   rhs->GetCurrent().offset;
+            const auto& left = lhs->GetCurrent();
+            const auto& right = rhs->GetCurrent();
+            if (left.offset != right.offset) {
+                return left.offset > right.offset;
+            }
+            const auto priority = [](TouchAction action) {
+                return action == TouchAction::Move ? 0 : action == TouchAction::Up ? 1 : 2;
+            };
+            return priority(left.action) > priority(right.action);
         }
     };
 
@@ -127,6 +137,7 @@ private:
     std::unordered_set<int> slots_;
 
     TimePoint base_time_{};
+    std::function<void(TimePoint, TouchAction, int, cv::Point)> dispatch_observer_;
 };
 
 class TouchController {
@@ -134,11 +145,12 @@ public:
     TouchController(ITouch& touch);
     virtual ~TouchController() {}
 
-    int TouchDown(cv::Point pos);
-    void TouchUp(int slot);
-    void TouchMove(int slot, cv::Point pos);
+    int TouchDown(cv::Point pos, bool* dispatched = nullptr);
+    bool TouchUp(int slot);
+    bool TouchMove(int slot, cv::Point pos);
     void TouchTap(cv::Point pos, Milliseconds duration = Milliseconds{20});
 
+    std::size_t SlotCapacity() const { return touch_.GetSupportedSlots().size(); }
     TouchExecutor CreateExecutor();
 
     std::vector<std::pair<int, cv::Point>> GetCurrentTouchPoints();

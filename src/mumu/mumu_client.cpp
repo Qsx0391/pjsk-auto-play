@@ -7,7 +7,7 @@ using MLL = MumuLibLoader;
 
 MumuClient::MumuClient(const QString& mumu_path_str, int mumu_inst_index,
                        const QString& package_name)
-    : mumu_path_(mumu_path_str.toUtf8().constData()),
+    : mumu_path_(mumu_path_str.toStdWString()),
       mumu_inst_index_(mumu_inst_index),
       package_name_(package_name) {
     Init();
@@ -16,8 +16,15 @@ MumuClient::MumuClient(const QString& mumu_path_str, int mumu_inst_index,
 MumuClient::~MumuClient() { Uninit(); }
 
 bool MumuClient::Init() {
+    Uninit();
+    spdlog::info("Connecting to MuMu instance {}", mumu_inst_index_);
     inited_ = MLL::Init(mumu_path_) &&
               ConnectMumu(mumu_path_, mumu_inst_index_) && InitScreencap();
+    if (inited_) {
+        spdlog::info("MuMu display ready: {}x{}", display_width_, display_height_);
+    } else {
+        Uninit();
+    }
     return inited_;
 }
 
@@ -57,21 +64,18 @@ cv::Mat MumuClient::Capture() {
     return dst;
 }
 
-void MumuClient::TouchDown(int slot_index, cv::Point pos) {
-    if (slot_index != -1) {
-        MLL::InputEventFingerTouchDown(mumu_handle_, GetDisplayId(), slot_index,
-                                       pos.x, pos.y);
-    }
+bool MumuClient::TouchDown(int slot_index, cv::Point pos) {
+    return slot_index != -1 &&
+        MLL::InputEventFingerTouchDown(mumu_handle_, GetDisplayId(), slot_index, pos.x, pos.y) == 0;
 }
 
-void MumuClient::TouchUp(int slot_index) {
-    if (slot_index != -1) {
-        MLL::InputEventFingerTouchUp(mumu_handle_, GetDisplayId(), slot_index);
-    }
+bool MumuClient::TouchUp(int slot_index) {
+    return slot_index != -1 &&
+        MLL::InputEventFingerTouchUp(mumu_handle_, GetDisplayId(), slot_index) == 0;
 }
 
-void MumuClient::TouchMove(int slot_index, cv::Point pos) {
-    TouchDown(slot_index, pos);
+bool MumuClient::TouchMove(int slot_index, cv::Point pos) {
+    return TouchDown(slot_index, pos);
 }
 
 void MumuClient::KeyDown(int key) {
@@ -110,7 +114,7 @@ bool MumuClient::InitScreencap() {
 
     int ret = MLL::CaptureDisplay(mumu_handle_, display_id, 0, &display_width_,
                                   &display_height_, nullptr);
-    if (ret) {
+    if (ret || display_width_ <= 0 || display_height_ <= 0) {
         spdlog::error("Failed to capture display. code: {}", ret);
         return false;
     }

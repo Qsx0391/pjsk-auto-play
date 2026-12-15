@@ -596,10 +596,15 @@ void MainWindow::InitAutoPlayer() {
 
 void MainWindow::InitMumuClient() {
     if (!mumu_client_) {
-        mumu_client_ = std::make_unique<MumuClient>(
+        auto client = std::make_unique<MumuClient>(
             mumu_path_edit_->text(), mumu_inst_spin_->value(),
             MumuClient::kDefaultPackageName);
-        touch_controller_ = std::make_unique<TouchController>(*mumu_client_);
+        if (!client->IsInitialized()) {
+            throw std::runtime_error("MuMu 连接或截图初始化失败，请检查模拟器路径、实例编号和运行状态。");
+        }
+        touch_controller_ = std::make_unique<TouchController>(*client);
+        mumu_client_ = std::move(client);
+        spdlog::info("Touch controller ready: {} slots", touch_controller_->SlotCapacity());
     }
 }
 
@@ -833,7 +838,12 @@ void MainWindow::OnScenesReloadClicked() {
 }
 
 void MainWindow::OnSceneEditorClicked() {
-    InitMumuClient();
+    try {
+        InitMumuClient();
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, "错误", QString::fromUtf8(e.what()));
+        return;
+    }
     SceneEditorDialog dlg(mumu_client_.get(), this);
     dlg.exec();
 }

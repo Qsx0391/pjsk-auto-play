@@ -85,6 +85,12 @@ bool TouchExecutor::Start() {
     return true;
 }
 
+void TouchExecutor::SetDispatchObserver(
+    std::function<void(TimePoint, TouchAction, int, cv::Point)> observer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    dispatch_observer_ = std::move(observer);
+}
+
 void TouchExecutor::Shutdown(bool force) {
     if (!force) {
         {
@@ -100,7 +106,9 @@ void TouchExecutor::Shutdown(bool force) {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     for (const int slot : slots_) {
-        touch_.TouchUp(slot);
+        if (touch_.TouchUp(slot) && dispatch_observer_) {
+            dispatch_observer_(Now(), TouchAction::Up, slot, {});
+        }
     }
     slots_.clear();
     touch_tasks_ = {};
@@ -160,35 +168,35 @@ TimePoint TouchExecutor::GetExecuteTime(const TouchTaskStream &task) const {
     return base_time_ + task.GetCurrent().offset;
 }
 
-void TouchExecutor::ProcessTouch(TouchTaskStream &task_stream,
-                                 SteadyClock::time_point now) {
-    do {
-        const auto &curr = task_stream.GetCurrent();
-        switch (curr.action) {
-            case TouchAction::Down: {
-                int slot = touch_.TouchDown(curr.pos);
-                if (slot == -1) {
-                    task_stream.cur_index_ = task_stream.tasks_.size();
-                    return;
-                } else {
-                    task_stream.slot_index_ = slot;
-                }
-                slots_.insert(slot);
-                break;
+void TouchExecutor::ProcessTouch(TouchTaskStream &task_stream) {
+    const auto &curr = task_stream.GetCurrent();
+    bool dispatched = false;
+    switch (curr.action) {
+        case TouchAction::Down: {
+            int slot = touch_.TouchDown(curr.pos, &dispatched);
+            if (slot == -1) {
+                task_stream.cur_index_ = task_stream.tasks_.size();
+                return;
+            } else {
+                task_stream.slot_index_ = slot;
             }
-            case TouchAction::Up: {
-                int slot = task_stream.slot_index_;
-                touch_.TouchUp(slot);
-                slots_.erase(slot);
-                break;
-            }
-            case TouchAction::Move:
-                touch_.TouchMove(task_stream.slot_index_, curr.pos);
-                break;
+            slots_.insert(slot);
+            break;
         }
-        task_stream.Next();
-    } while (task_stream.HasNext() &&
-             now >= GetExecuteTime(task_stream));
+        case TouchAction::Up: {
+            int slot = task_stream.slot_index_;
+            dispatched = touch_.TouchUp(slot);
+            slots_.erase(slot);
+            break;
+        }
+        case TouchAction::Move:
+            dispatched = touch_.TouchMove(task_stream.slot_index_, curr.pos);
+            break;
+    }
+    if (dispatched && dispatch_observer_) {
+        dispatch_observer_(Now(), curr.action, task_stream.slot_index_, curr.pos);
+    }
+    task_stream.Next();
 }
 
 void TouchExecutor::ProcessTouchTasksLoop() {
@@ -212,7 +220,7 @@ void TouchExecutor::ProcessTouchTasksLoop() {
 
         auto task_stream = touch_tasks_.top();
         touch_tasks_.pop();
-        ProcessTouch(*task_stream, now);
+        ProcessTouch(*task_stream);
         if (task_stream->HasNext()) {
             touch_tasks_.push(std::move(task_stream));
         }
@@ -240,7 +248,7 @@ TouchController::GetCurrentTouchPoints() {
     return points;
 }
 
-int TouchController::TouchDown(cv::Point pos) {
+int TouchController::TouchDown(cv::Point pos, bool* dispatched) {
     if (pos == kUnusedSlotPos) {
         return -1;
     }
@@ -250,7 +258,8 @@ int TouchController::TouchDown(cv::Point pos) {
         return -1;
     }
     int slot = unused_slots_.front();
-    touch_.TouchDown(slot, pos);
+    const bool sent = touch_.TouchDown(slot, pos);
+    if (dispatched) *dispatched = sent;
     unused_slots_.pop();
     slot_pos_map_[slot] = pos;
     spdlog::debug("Touch down at slot {} position ({}, {})", slot, pos.x,
@@ -258,41 +267,43 @@ int TouchController::TouchDown(cv::Point pos) {
     return slot;
 }
 
-void TouchController::TouchUp(int slot) {
+bool TouchController::TouchUp(int slot) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = slot_pos_map_.find(slot);
     if (it == slot_pos_map_.end()) {
         spdlog::warn("Slot {} is not supported", slot);
-        return;
+        return false;
     }
     if (it->second == kUnusedSlotPos) {
         spdlog::warn("Slot {} is not in use", slot);
-        return;
+        return false;
     }
-    touch_.TouchUp(slot);
+    const bool sent = touch_.TouchUp(slot);
     it->second = kUnusedSlotPos;
     unused_slots_.push(slot);
     spdlog::debug("Touch up at slot {}", slot);
+    return sent;
 }
 
-void TouchController::TouchMove(int slot, cv::Point pos) {
+bool TouchController::TouchMove(int slot, cv::Point pos) {
     if (pos == kUnusedSlotPos) {
-        return;
+        return false;
     }
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = slot_pos_map_.find(slot);
     if (it == slot_pos_map_.end()) {
         spdlog::warn("Slot {} is not supported", slot);
-        return;
+        return false;
     }
     if (it->second == kUnusedSlotPos) {
         spdlog::warn("Slot {} is not in use", slot);
-        return;
+        return false;
     }
-    touch_.TouchMove(slot, pos);
+    const bool sent = touch_.TouchMove(slot, pos);
     it->second = pos;
     spdlog::debug("Touch move at slot {} position ({}, {})", slot, pos.x,
                   pos.y);
+    return sent;
 }
 
 void TouchController::TouchTap(cv::Point pos, Milliseconds duration) {

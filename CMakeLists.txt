@@ -49,6 +49,7 @@ set(HEADERS
         "src/sus/sus_loader.h"
 
         "src/touch/i_touch.h"
+        "src/touch/touch_log.h"
         "src/touch/mini_touch_client.h"
         
         "src/window/main_window.h" 
@@ -85,6 +86,7 @@ set(SOURCES
         "src/sus/sus_loader.cpp"
 
         "src/touch/i_touch.cpp"
+        "src/touch/touch_log.cpp"
         "src/touch/mini_touch_client.cpp"
 
         "src/window/main_window.cpp" 

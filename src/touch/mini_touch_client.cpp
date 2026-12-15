@@ -79,22 +79,16 @@ MiniTouchClient::~MiniTouchClient() {
     WSACleanup();
 }
 
-void MiniTouchClient::TouchDown(int slot_index, cv::Point pos) {
-    if (slot_index == -1) {
-        MiniTouchCommand(*this).D(slot_index, pos).C().Send();
-    }
+bool MiniTouchClient::TouchDown(int slot_index, cv::Point pos) {
+    return slot_index == -1 && MiniTouchCommand(*this).D(slot_index, pos).C().Send();
 }
 
-void MiniTouchClient::TouchUp(int slot_index) {
-    if (slot_index != -1) {
-        MiniTouchCommand(*this).U(slot_index).C().Send();
-    }
+bool MiniTouchClient::TouchUp(int slot_index) {
+    return slot_index != -1 && MiniTouchCommand(*this).U(slot_index).C().Send();
 }
 
-void MiniTouchClient::TouchMove(int slot_index, cv::Point pos) {
-    if (slot_index != -1) {
-        MiniTouchCommand(*this).M(slot_index, pos).Send();
-    }
+bool MiniTouchClient::TouchMove(int slot_index, cv::Point pos) {
+    return slot_index != -1 && MiniTouchCommand(*this).M(slot_index, pos).Send();
 }
 
 void MiniTouchClient::Close() {
@@ -163,21 +157,23 @@ void MiniTouchClient::StartMiniTouchService(const QString& mumu_path,
     }
 }
 
-void MiniTouchClient::SendCommand(const std::string& cmd) {
+bool MiniTouchClient::SendCommand(const std::string& cmd) {
     std::lock_guard<std::mutex> lock(send_mutex_);
     int ret = send(sock_, cmd.c_str(), static_cast<int>(cmd.size()), 0);
     if (ret == SOCKET_ERROR) {
         spdlog::error("Send command failed: {}", cmd);
     }
+    return ret == static_cast<int>(cmd.size());
 }
 
 MiniTouchCommand MiniTouchClient::Command() {
     return MiniTouchCommand(*this);
 }
 
-void MiniTouchCommand::Send() {
-    touch_.SendCommand(buffer_);
+bool MiniTouchCommand::Send() {
+    const bool sent = touch_.SendCommand(buffer_);
     buffer_.clear();
+    return sent;
 }
 
 } // namespace psh

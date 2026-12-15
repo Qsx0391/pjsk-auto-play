@@ -20,19 +20,20 @@ public:
 
     inline static const QString kDefaultPackageName = "default";
 
-    MumuClient(const QString& mumu_path_str, int mumu_inst_index,
-               const QString& package_name);
+    MumuClient(const QString &mumu_path_str, int mumu_inst_index,
+               const QString &package_name);
     virtual ~MumuClient();
     bool Init();
+    bool IsInitialized() const { return inited_; }
     void Uninit();
 
     cv::Mat Capture() override;
     int GetDisplayWidth() override { return display_width_; }
     int GetDisplayHeight() override { return display_height_; }
 
-    void TouchDown(int slot_index, cv::Point pos) override;
-    void TouchUp(int slot_index) override;
-    void TouchMove(int slot_index, cv::Point pos) override;
+    bool TouchDown(int slot_index, cv::Point pos) override;
+    bool TouchUp(int slot_index) override;
+    bool TouchMove(int slot_index, cv::Point pos) override;
     const std::vector<int>& GetSupportedSlots() const override {
         return kSupportedSlots;
     }
@@ -41,7 +42,7 @@ public:
     void KeyUp(int key);
 
 private:
-    bool ConnectMumu(const std::filesystem::path& mumu_path,
+    bool ConnectMumu(const std::filesystem::path &mumu_path,
                      int mumu_inst_index);
     int GetDisplayId();
     bool InitScreencap();

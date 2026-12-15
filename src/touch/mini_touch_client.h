@@ -23,7 +23,7 @@ public:
     MiniTouchCommand& D(int slot_index, cv::Point pos);
     MiniTouchCommand& M(int slot_index, cv::Point pos);
     MiniTouchCommand& C();
-    void Send();
+    bool Send();
 
 private:
     MiniTouchClient& touch_;
@@ -39,9 +39,9 @@ public:
                     int screen_height = 720);
     virtual ~MiniTouchClient();
 
-    void TouchDown(int slot_index, cv::Point pos) override;
-    void TouchUp(int slot_index) override;
-    void TouchMove(int slot_index, cv::Point pos) override;
+    bool TouchDown(int slot_index, cv::Point pos) override;
+    bool TouchUp(int slot_index) override;
+    bool TouchMove(int slot_index, cv::Point pos) override;
     const std::vector<int>& GetSupportedSlots() const override {
         return kSupportedSlots;
     }
@@ -50,7 +50,7 @@ public:
                                       int service_port);
 
     void Close();
-    void SendCommand(const std::string& cmd);
+    bool SendCommand(const std::string& cmd);
     MiniTouchCommand Command();
 
 private:
