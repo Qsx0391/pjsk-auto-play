@@ -47,8 +47,6 @@ set(HEADERS
         "src/sus/trajectory_plot.h"
         "src/sus/sus_loader.h"
 
-        "src/test/psh_test.hpp"
-
         "src/touch/i_touch.h"
         "src/touch/mini_touch_client.h"
         
