@@ -165,7 +165,7 @@ void AutoPlayer::MainLoop() {
                         SusLoader::DifficultyLevels observed;
                         for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
                             levels_str += fmt::format(" {}={}", kDifficultyStrs[i].toStdString(),
-                                                      recognized[i] ? std::to_string(*recognized[i]) : "?");
+                                                      recognized[i] ? recognized[i]->ToString().toStdString() : "?");
                             if (recognized[i]) {
                                 observed.insert(kDifficultyStrs[i], *recognized[i]);
                             }
@@ -175,6 +175,12 @@ void AutoPlayer::MainLoop() {
                             GetSongNameImg(frame_.img, scene->GetArea(SceneItem::SongName)),
                             observed);
                         levels = song ? LevelsFromMap(song->levels) : recognized;
+                        // Old caches only stored the numeric part. Use the screen suffix when available.
+                        for (std::size_t i = 0; i < levels.size(); ++i) {
+                            if (levels[i] && !levels[i]->is_plus.has_value() && recognized[i]) {
+                                levels[i]->is_plus = recognized[i]->is_plus;
+                            }
+                        }
                     }
 
                     std::optional<SongDifficulty> selected = pc_.max_diff;
@@ -196,7 +202,7 @@ void AutoPlayer::MainLoop() {
                     const auto index = static_cast<std::size_t>(selected.value_or(SongDifficulty::kHard));
                     if (pc_.max_level && selected) {
                         spdlog::info("Selected {} level {} (maximum {}, levels from {})",
-                                     kDifficultyStrs[index].toStdString(), *levels[index],
+                                     kDifficultyStrs[index].toStdString(), levels[index]->ToString().toStdString(),
                                      *pc_.max_level, song ? "song database" : "screen");
                     }
                     if (pc_.sus_mode) {

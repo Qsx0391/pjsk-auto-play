@@ -37,10 +37,18 @@ namespace {
 bool LevelsMatch(const SusLoader::SongInfo& song,
                  const SusLoader::DifficultyLevels& observed_levels) {
     for (auto it = observed_levels.constBegin(); it != observed_levels.constEnd(); ++it) {
-        const int expected = song.levels.value(it.key());
-        if (expected != it.value()) {
+        const auto expected = song.levels.value(it.key());
+        if (expected.number <= 0) {
+            spdlog::warn("SusLoader: missing {} play level for {}; refresh the songs cache",
+                         it.key().toStdString(), song.title.toStdString());
+            return false;
+        }
+        if (expected.number != it.value().number ||
+            (expected.is_plus.has_value() && it.value().is_plus.has_value() &&
+             expected.is_plus != it.value().is_plus)) {
             spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
-                         song.title.toStdString(), it.key().toStdString(), expected, it.value());
+                         song.title.toStdString(), it.key().toStdString(),
+                         expected.ToString().toStdString(), it.value().ToString().toStdString());
             return false;
         }
     }
@@ -239,9 +247,13 @@ bool SusLoader::LoadSongsCache() {
         }
         const auto levels = s.value(QStringLiteral("levels")).toObject();
         for (auto it = levels.constBegin(); it != levels.constEnd(); ++it) {
-            const int level = it.value().toInt();
-            if (level > 0) {
-                info.levels.insert(it.key(), level);
+            const auto cached = it.value().toObject();
+            const int number = it.value().isDouble() ? it.value().toInt()
+                                                     : cached.value(QStringLiteral("number")).toInt();
+            if (number > 0) {
+                const auto plus = cached.value(QStringLiteral("isPlus"));
+                info.levels.insert(it.key(), SongLevel{
+                    number, plus.isBool() ? std::optional<bool>(plus.toBool()) : std::nullopt});
             }
         }
         if (info.id != 0 && !info.title.isEmpty()) {
@@ -272,7 +284,12 @@ void SusLoader::SaveSongsCache() {
         if (!s.levels.isEmpty()) {
             QJsonObject levels;
             for (auto it = s.levels.constBegin(); it != s.levels.constEnd(); ++it) {
-                levels.insert(it.key(), it.value());
+                QJsonObject level;
+                level.insert(QStringLiteral("number"), it.value().number);
+                if (it.value().is_plus.has_value()) {
+                    level.insert(QStringLiteral("isPlus"), *it.value().is_plus);
+                }
+                levels.insert(it.key(), level);
             }
             o.insert(QStringLiteral("levels"), levels);
         }
@@ -325,7 +342,8 @@ std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
         diffs_map[music_id].push_back(diff);
         const int level = entry.value(QStringLiteral("playLevel")).toInt();
         if (level > 0) {
-            levels_map[music_id].insert(diff, level);
+            levels_map[music_id].insert(diff, SongLevel{
+                level, entry.value(QStringLiteral("isPlus")).toBool()});
         }
     }
 

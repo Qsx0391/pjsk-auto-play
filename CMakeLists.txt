@@ -16,6 +16,7 @@ set(HEADERS
         "src/common/finalizer.hpp" 
         "src/common/horizontal_segment.h"
         "src/common/interruptible_wait.h"
+        "src/common/song_level.h"
         "src/common/time_utils.h"
 
         "src/mumu/external_renderer_ipc.h"

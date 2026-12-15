@@ -1,5 +1,6 @@
 #include "player/song_utils.h"
 
+#include <algorithm>
 #include <array>
 
 #include <spdlog/spdlog.h>
@@ -52,7 +53,7 @@ bool HasDifficultyBadge(const cv::Mat& image, cv::Point center, const cv::Vec3b&
 }
 
 cv::Mat PrepareLevelImage(const cv::Mat& image, cv::Point center) {
-    // Stay inside the badge rim while leaving room for both digits.
+    // Stay inside the badge rim while leaving room for the level and its suffix.
     const cv::Rect digits(center.x - 24, center.y - 17, 48, 34);
     if ((digits & cv::Rect(0, 0, image.cols, image.rows)) != digits) {
         return {};
@@ -161,20 +162,16 @@ MultiSongLevels ReadMultiSongLevels(const cv::Mat& img) {
         return levels;
     }
 
-    const auto numbers = ExtractNumbersFromImages(crops);
-    for (std::size_t i = 0; i < numbers.size(); ++i) {
-        if (numbers[i] && *numbers[i] >= 1 && *numbers[i] <= 99) {
-            levels[i] = numbers[i];
-        }
-    }
+    const auto recognized = ExtractSongLevelsFromImages(crops);
+    std::copy(recognized.begin(), recognized.end(), levels.begin());
     return levels;
 }
 
-MultiSongLevels LevelsFromMap(const QHash<QString, int>& levels) {
+MultiSongLevels LevelsFromMap(const QHash<QString, SongLevel>& levels) {
     MultiSongLevels result{};
     for (std::size_t i = 0; i < result.size(); ++i) {
-        const int level = levels.value(kDifficultyStrs[i]);
-        if (level > 0) {
+        const auto level = levels.value(kDifficultyStrs[i]);
+        if (level.number > 0) {
             result[i] = level;
         }
     }
@@ -184,11 +181,15 @@ MultiSongLevels LevelsFromMap(const QHash<QString, int>& levels) {
 std::optional<SongDifficulty> SelectMultiDifficultyByLevel(
     const MultiSongLevels& levels, int max_level) {
     std::optional<SongDifficulty> selected;
-    int best_level = 0;
+    int best_rank = 0;
     for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
         const auto level = levels[i];
-        if (level && *level > 0 && *level <= max_level && *level >= best_level) {
-            best_level = *level;
+        if (!level || level->number <= 0 || level->number > max_level) {
+            continue;
+        }
+        const int rank = 2 * level->number + level->is_plus.value_or(false);
+        if (rank >= best_rank) {
+            best_rank = rank;
             selected = static_cast<SongDifficulty>(i);
         }
     }

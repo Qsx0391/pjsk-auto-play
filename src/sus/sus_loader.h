@@ -20,6 +20,7 @@
 #include <QObject>
 #include <opencv2/opencv.hpp>
 #include <MikuMikuWorld/SUS.h>
+#include "common/song_level.h"
 
 namespace psh {
 
@@ -28,7 +29,7 @@ public:
     Q_OBJECT
 
 public:
-    using DifficultyLevels = QHash<QString, int>;
+    using DifficultyLevels = QHash<QString, SongLevel>;
 
     struct SongInfo {
         int id = 0;

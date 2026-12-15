@@ -142,17 +142,17 @@ QString ExtractSongNameFromImage(const cv::Mat& image) {
     return text_jpn;
 }
 
-std::vector<std::optional<int>> ExtractNumbersFromImages(const std::vector<cv::Mat>& images) {
+std::vector<std::optional<SongLevel>> ExtractSongLevelsFromImages(const std::vector<cv::Mat>& images) {
     constexpr int kMinConfidence = 50;
-    static const QRegularExpression digits(QStringLiteral(R"(\A[0-9]+\z)"));
-    std::vector<std::optional<int>> results(images.size());
+    static const QRegularExpression level_pattern(QStringLiteral(R"(\A([0-9]{1,2})([+＋]?)\z)"));
+    std::vector<std::optional<SongLevel>> results(images.size());
     tesseract::TessBaseAPI tess;
     if (images.empty() || !InitOcr(tess, "jpn+~jpn_vert")) {
         return results;
     }
 
     tess.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
-    tess.SetVariable("tessedit_char_whitelist", "0123456789");
+    tess.SetVariable("tessedit_char_whitelist", "0123456789+＋");
     for (std::size_t i = 0; i < images.size(); ++i) {
         const auto& image = images[i];
         if (image.empty() || image.type() != CV_8UC1) {
@@ -168,12 +168,10 @@ std::vector<std::optional<int>> ExtractNumbersFromImages(const std::vector<cv::M
         static const QRegularExpression one_like(QStringLiteral("[ー一－—|lIｌＩ丨]"));
         text.replace(one_like, QStringLiteral("1"));
         text.remove(QLatin1Char(' '));
-        if (digits.match(text).hasMatch()) {
-            bool ok = false;
-            const int number = text.toInt(&ok);
-            if (ok) {
-                results[i] = number;
-            }
+        const auto match = level_pattern.match(text);
+        const int number = match.captured(1).toInt();
+        if (number > 0) {
+            results[i] = SongLevel{number, !match.captured(2).isEmpty()};
         }
     }
     return results;
