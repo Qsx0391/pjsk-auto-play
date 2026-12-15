@@ -12,8 +12,6 @@
 #include <QComboBox>
 #include <QSettings>
 #include <QCloseEvent>
-#include <QFile>
-#include <QDir>
 #include <QTextEdit>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -31,6 +29,7 @@
 
 #include "player/display_manager.h"
 #include "scene/scene_editor.h"
+#include "sus/score_preview.h"
 
 namespace {
 
@@ -421,7 +420,10 @@ void MainWindow::SetupUi() {
             this, "加载本地 SUS", current ? current->local_path : QString{}, "SUS 谱面 (*.sus)");
         if (!path.isEmpty()) psh::SusLoader::LoadSusByFile(path);
     });
+    auto* score_preview_button = new QPushButton("谱面预览", this);
+    sus_buttons_layout->addWidget(score_preview_button);
     sus_layout->addLayout(sus_buttons_layout);
+    connect(score_preview_button, &QPushButton::clicked, this, &MainWindow::OpenSusScorePreview);
 
     left_layout->addWidget(sus_group);
 
@@ -774,6 +776,18 @@ void MainWindow::OnSusLoadByNameClicked() {
     }
     status_label_->setText("状态: 正在按歌名加载...");
     psh::SusLoader::LoadSusByName(song, "", false, false);
+}
+
+void MainWindow::OpenSusScorePreview() {
+    QString error;
+    try {
+        error = psh::ShowSusScorePreview(psh::SusLoader::GetSus(), this);
+    } catch (const std::exception& exception) {
+        error = QStringLiteral("无法打开谱面。%1").arg(QString::fromUtf8(exception.what()));
+    }
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, "谱面预览失败", error);
+    }
 }
 
 void MainWindow::OnSusMatchSongChanged(int index) {

@@ -45,7 +45,7 @@ set(HEADERS
 
         "src/sus/hold_trajectory.h"
         "src/sus/score_touch.h"
-        "src/sus/trajectory_plot.h"
+        "src/sus/score_preview.h"
         "src/sus/sus_loader.h"
 
         "src/touch/i_touch.h"
@@ -82,7 +82,7 @@ set(SOURCES
         
         "src/sus/hold_trajectory.cpp"
         "src/sus/score_touch.cpp"
-        "src/sus/trajectory_plot.cpp"
+        "src/sus/score_preview.cpp"
         "src/sus/sus_loader.cpp"
 
         "src/touch/i_touch.cpp"

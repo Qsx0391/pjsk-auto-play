@@ -54,7 +54,7 @@ private slots:
     void OnStoryStartButtonClicked();
     void OnStoryStopButtonClicked();
     void OnSusLoadByNameClicked();
-    void OnExportSusTrajectoryClicked();
+    void OpenSusScorePreview();
     void OnSusMatchSongChanged(int index);
     void OnScenesReloadClicked();
     void OnSceneEditorClicked();
@@ -128,7 +128,6 @@ private:
     QPushButton *sus_reload_button_;
     QPushButton *sus_load_by_name_button_;
     QPushButton *sus_refresh_songs_button_;
-    QPushButton *sus_export_trajectory_button_;
 
     // Status label
     QLabel *status_label_;
