@@ -10,9 +10,11 @@
 #include "common/finalizer.hpp"
 #include "common/interruptible_wait.h"
 #include "common/time_utils.h"
+#include "player/auto_play_constant.h"
 #include "player/display_manager.h"
 #include "player/note_finder.h"
 #include "sus/score_touch.h"
+#include "touch/touch_log.h"
 
 namespace MMW = MikuMikuWorld;
 
@@ -20,14 +22,11 @@ namespace {
 using namespace psh;
 using namespace std::chrono_literals;
 
-constexpr auto kFrictionPressLead = 100ms;
-
 constexpr int kSlideMoveDY = -200;
-constexpr Milliseconds kSlideDuration{30};
-constexpr Milliseconds kSlideStepDelay{4};
-constexpr Milliseconds kTapDuration{20};
 constexpr Milliseconds kMinLoopWaitTime{1};
 constexpr Milliseconds kMainLoopDelay{200};
+constexpr Milliseconds kCvSlideDelay{-20};
+constexpr Milliseconds kCvHoldDelay{-60};
 const cv::Vec3b kAliveColor = cv::Vec3b{153, 255, 136};
 const cv::Vec3b kDeadColor  = cv::Vec3b{ 76,  50,  50};
 
@@ -42,11 +41,6 @@ constexpr Milliseconds kCorrectionStep{10};
 constexpr Milliseconds kMaxCorrection{100};
 constexpr Milliseconds kSusSampleInterval{17};
 } // namespace hit_delay
-
-Milliseconds FrictionPressLead(const NoteTouch& note) {
-    return note.friction && note.flick == MMW::FlickType::None
-        ? kFrictionPressLead : 0ms;
-}
 
 class HitDelayCalibration {
 public:
@@ -132,73 +126,14 @@ void FillExecutorByScoreTouch(TouchExecutor& executor,
                               const ScoreTouch& score_touch,
                               const HorizontalSegment& hit_line) {
     constexpr double kLaneCount = 12.0;
-    for (const auto& note : score_touch.notes) {
-        cv::Point pos = hit_line.PosOf(note.lane / kLaneCount);
-        if (note.flick == MMW::FlickType::None) {
-            // Keep contact through the friction note without a fresh press at its tick.
-            const auto lead = FrictionPressLead(note);
-            executor.TouchTap(note.offset - lead, pos, lead + kTapDuration);
-        } else {
-            executor.TouchSlide(note.offset + kSlideDelay, pos,
-                                pos + cv::Point{0, kSlideMoveDY},
-                                kSlideDuration, kSlideStepDelay, 1.0, 1.0);
-        }
-    }
-    for (const auto& hold : score_touch.holds) {
+    for (const auto& contact : score_touch.contacts) {
         TouchTaskStream tasks;
-        if (hold.start.flick == MMW::FlickType::None) {
-            tasks.AddTask(hold.start.offset - FrictionPressLead(hold.start),
-                          TouchAction::Down,
-                          hit_line.PosOf(hold.start.lane / kLaneCount));
-        } else {
-            tasks.AddSlide(hold.start.offset + kSlideDelay,
-                           hit_line.PosOf(hold.start.lane / kLaneCount) -
-                               cv::Point{0, kSlideMoveDY},
-                           hit_line.PosOf(hold.start.lane / kLaneCount),
-                           kSlideDuration, kSlideStepDelay, 1.0, 1.0, true,
-                           false);
-        }
-        if (hold.end.flick == MMW::FlickType::None) {
-            for (const auto& step : hold.steps) {
-                tasks.AddTask(step.offset, TouchAction::Move,
-                              hit_line.PosOf(step.lane / kLaneCount));
-            }
-            tasks.AddTask(hold.end.offset, TouchAction::Up, {});
-        } else {
-            const auto hold_start = hold.start.flick == MMW::FlickType::None
-                ? hold.start.offset
-                : hold.start.offset + kSlideDelay + kSlideDuration;
-            const auto flick_start =
-                std::max(hold_start, hold.end.offset + kHoldEndSlideDelay);
-            auto prev_offset = hold.start.offset;
-            auto prev_lane = hold.start.lane;
-            auto next_offset = hold.end.offset;
-            auto next_lane = hold.end.lane;
-            for (const auto& step : hold.steps) {
-                if (step.offset >= flick_start) {
-                    next_offset = step.offset;
-                    next_lane = step.lane;
-                    break;
-                }
-                if (step.offset >= hold_start) {
-                    tasks.AddTask(step.offset, TouchAction::Move,
-                                  hit_line.PosOf(step.lane / kLaneCount));
-                }
-                prev_offset = step.offset;
-                prev_lane = step.lane;
-            }
-            const auto segment_duration = next_offset - prev_offset;
-            const double ratio = segment_duration > Milliseconds::zero()
-                ? std::clamp(static_cast<double>((flick_start - prev_offset).count()) /
-                                 segment_duration.count(), 0.0, 1.0)
-                : 1.0;
-            const auto flick_lane = prev_lane + (next_lane - prev_lane) * ratio;
-            const auto flick_pos = hit_line.PosOf(flick_lane / kLaneCount);
-            tasks.AddTask(flick_start, TouchAction::Move, flick_pos);
-            tasks.AddSlide(flick_start, flick_pos,
-                           flick_pos + cv::Point{0, kSlideMoveDY},
-                           kSlideDuration, kSlideStepDelay, 1.0, 1.0, false,
-                           true);
+        for (const auto& event : contact.events) {
+            const auto action = event.action == PlannedAction::Down ? TouchAction::Down
+                : event.action == PlannedAction::Move ? TouchAction::Move : TouchAction::Up;
+            const auto position = hit_line.PosOf(event.lane / kLaneCount) +
+                                  cv::Point{0, static_cast<int>(event.slide_height * kSlideMoveDY)};
+            tasks.AddTask(event.offset, action, position);
         }
         executor.Execute(std::move(tasks));
     }
@@ -265,25 +200,30 @@ void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
 void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
                               Milliseconds hit_delay, TimePoint base_time) const {
     const bool is_hold_end = note.IsHoldEnd();
-    const auto earliest = Now() - (is_hold_end ? kHoldDelay : 0ms);
-    const auto hit_offset =
-        std::max(note.hit_time + hit_delay + note.SlideDelay(), earliest) - base_time;
+    const auto now = Now();
+    const auto hit_time = note.hit_time + hit_delay;
     if (is_hold_end && note.is_slide) {
+        const auto flick_time = std::max(hit_time + kCvSlideDelay, now);
+        const auto press_time = std::max(std::min(hit_time + kCvHoldDelay, flick_time), now);
         TouchTaskStream task_stream;
-        task_stream.AddTask(hit_offset + kHoldDelay, TouchAction::Down,
-                            note.hit_pos);
-        task_stream.AddSlide(hit_offset + kHoldEndSlideDelay, note.hit_pos,
+        task_stream.AddTask(press_time - base_time, TouchAction::Down, note.hit_pos);
+        task_stream.AddSlide(flick_time - base_time, note.hit_pos,
                              note.hit_pos + cv::Point{0, kSlideMoveDY},
-                             kSlideDuration, kSlideStepDelay, 1.0, 1.0,
+                             kSlideDuration, kTouchSampleInterval, 1.0, 1.0,
                              false, true);
-        executor.Execute(task_stream);
-    } else if (note.is_slide) {
+        executor.Execute(std::move(task_stream));
+        return;
+    }
+    const auto earliest = now - (is_hold_end ? kCvHoldDelay : 0ms);
+    const auto hit_offset =
+        std::max(hit_time + kCvSlideDelay, earliest) - base_time;
+    if (note.is_slide) {
         executor.TouchSlide(hit_offset, note.hit_pos,
                             note.hit_pos + cv::Point{0, kSlideMoveDY},
-                            kSlideDuration, kSlideStepDelay, 1.0, 1.0);
+                            kSlideDuration, kTouchSampleInterval, 1.0, 1.0);
     } else if (is_hold_end) {
-        executor.TouchTap(hit_offset + kHoldDelay, note.hit_pos,
-                          -kHoldDelay);
+        executor.TouchTap(hit_offset + kCvHoldDelay, note.hit_pos,
+                          -kCvHoldDelay);
     } else {
         executor.TouchTap(hit_offset, note.hit_pos, kTapDuration);
     }
@@ -297,12 +237,14 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
     });
 
     try {
+        TouchLogRecorder touch_log;
         TouchExecutor executor = touch_.CreateExecutor();
-        const auto base_time = Now();
-        executor.SetBaseTime(base_time);
-        executor.Start();
         NoteTimeEstimator estimator(pc_.speed_factor);
         NoteFinder finder(estimator, scene);
+        const auto base_time = Now();
+        touch_log.Start(executor, base_time, finder.GetHitLine());
+        executor.SetBaseTime(base_time);
+        executor.Start();
         StopChecker stop_checker(scene.GetPoint(SceneItem::Hp),
                                  [this] { emit songFinishedOrHpDepleted(); });
         StartHoldTouch(executor, finder.GetHitLine());
@@ -326,7 +268,6 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
                     ? calibration.Update(frame_) : pc_.cv_hit_delay;
                 auto found = finder.FindAllNotes(frame_);
                 for (const auto& note : tracker.Update(frame_.capture_time, found,
-                                                       hit_delay,
                                                        pc_.check_loop_delay)) {
                     ExecuteTouch(executor, note, hit_delay, base_time);
                 }
@@ -344,7 +285,7 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
     }
 }
 
-void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
+void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
                              const Scene& scene) {
     spdlog::info("Start SUS play");
     Finalizer finalizer([this]() {
@@ -353,34 +294,27 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
     });
 
     try {
-        const auto score = ConvertSusToScore(sus);
-        ScoreTouch score_touch = ScoreToTouch(score);
+        const auto& score = song.score;
+        const auto& score_touch = song.touch_plan;
 
         NoteTimeEstimator estimator(pc_.speed_factor);
         NoteFinder finder(estimator, scene);
         HorizontalSegment hit_line = finder.GetHitLine();
+        TouchLogRecorder touch_log;
         TouchExecutor executor = touch_.CreateExecutor();
 
         FillExecutorByScoreTouch(executor, score_touch, hit_line);
 
-        const NoteTouch* first_note = nullptr;
-        auto earliest_press = Milliseconds::max();
-        const auto consider_note = [&](const NoteTouch& note) {
-            if (!first_note || note.tick < first_note->tick) {
-                first_note = &note;
-            }
-            earliest_press = std::min(earliest_press, note.offset - FrictionPressLead(note));
-        };
-        for (const auto& note : score_touch.notes) {
-            consider_note(note);
+        // Synchronize to a chart judgment, independently of early auxiliary presses.
+        const JudgmentRequirement* first_note = nullptr;
+        for (const auto& req : score_touch.requirements) {
+            if (req.tick >= 0 && (!first_note || req.tick < first_note->tick)) first_note = &req;
         }
-        for (const auto& hold : score_touch.holds) {
-            consider_note(hold.start);
-        }
-        if (!first_note) {
-            spdlog::warn("No valid tap notes in the score");
+        if (!first_note || score_touch.contacts.empty()) {
+            spdlog::warn("No playable judgment in the score");
             return;
         }
+        const auto earliest_press = score_touch.contacts.front().events.front().offset;
 
         UpdateFrame();
         cv::Mat track_img = finder.GetTrackImg(frame_.img);
@@ -389,7 +323,7 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         // 提前足够量探测首个 note，避免 SetBaseTime/Start 时已经晚于首个键
         const auto press_lead = first_note->offset - earliest_press;
         const auto max_delay = std::max(0ms, press_lead - pc_.sus_hit_delay) +
-                               pc_.check_loop_delay * 2;
+                               pc_.check_loop_delay * 4;
         while (true) {
             if (!run_flag_.load(std::memory_order_acquire)) {
                 return;
@@ -426,6 +360,8 @@ void AutoPlayer::SusPlayLoop(const MikuMikuWorld::SUS& sus,
         }
 
         const auto chart_start_time = start_time - first_note->offset;
+        touch_log.Start(executor, chart_start_time, hit_line,
+                        (song.title + ' ' + song.difficulty).trimmed(), TouchLogChartId(score));
         executor.SetBaseTime(chart_start_time + pc_.sus_hit_delay);
         executor.Start();
 

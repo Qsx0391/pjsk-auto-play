@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <algorithm>
+#include <cmath>
 
 #include <spdlog/spdlog.h>
 
@@ -31,6 +32,28 @@
 #include "ocr/ocr_utils.h"
 
 namespace psh {
+namespace {
+
+std::shared_ptr<SusLoader::SusResult> PrepareChart(const QString& path) {
+    const QFileInfo info(path);
+    if (!info.isFile() || !info.isReadable()) {
+        throw std::runtime_error("Cannot read SUS file: " + path.toStdString());
+    }
+    MikuMikuWorld::SusParser parser;
+    auto result = std::make_shared<SusLoader::SusResult>();
+    result->score = ConvertSusToScore(parser.parse(path.toStdString()));
+    const auto& score = result->score;
+    if (score.notes.empty() || score.tempoChanges.empty() ||
+        std::any_of(score.tempoChanges.begin(), score.tempoChanges.end(),
+                    [](const auto& tempo) { return !std::isfinite(tempo.bpm) || tempo.bpm <= 0; })) {
+        throw std::runtime_error("Chart has no notes or contains invalid BPM: " + path.toStdString());
+    }
+    result->touch_plan = ScoreToTouch(score);
+    spdlog::info("SusLoader: loaded chart and generated touch plan: {}", path.toStdString());
+    return result;
+}
+
+} // namespace
 
 namespace {
 
@@ -59,31 +82,24 @@ bool LevelsMatch(const SusLoader::SongInfo& song,
 
 SusLoader::SusLoader() : QObject(nullptr) {}
 
+void SusLoader::LoadSusByFile(const QString& path) {
+    const auto absolute_path = QFileInfo(path).absoluteFilePath();
+    Instance().StartLoad([absolute_path] {
+        auto result = PrepareChart(absolute_path);
+        result->title = QString::fromStdString(result->score.metadata.title).trimmed();
+        if (result->title.isEmpty()) result->title = QFileInfo(absolute_path).completeBaseName();
+        result->local_path = absolute_path;
+        return result;
+    });
+}
+
 void SusLoader::LoadSusByName(const QString& song_name,
                               const QString& difficulty, bool force_download,
                               bool exact_match) {
     auto& inst = Instance();
-    if (inst.is_loading_.exchange(true)) {
-        spdlog::warn("SusLoader: load already in progress, ignoring request");
-        return;
-    }
-    emit inst.LoadStarted();
-    std::thread load_thread(
-        [&inst, song_name, difficulty, force_download, exact_match]() {
-            Finalizer guard([&inst]() { inst.is_loading_.store(false); });
-            {
-                std::lock_guard<std::mutex> lk(inst.sus_mutex_);
-                inst.sus_.reset();
-            }
-            auto sus = inst.LoadSusImpl(song_name, difficulty, force_download,
-                                        exact_match);
-            {
-                std::lock_guard<std::mutex> lk(inst.sus_mutex_);
-                inst.sus_ = sus;
-            }
-            emit inst.LoadFinished();
-        });
-    load_thread.detach();
+    inst.StartLoad([&inst, song_name, difficulty, force_download, exact_match] {
+        return inst.LoadSusImpl(song_name, difficulty, force_download, exact_match);
+    });
 }
 
 std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusByImg(
@@ -138,10 +154,18 @@ std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::StartLoad(
             std::lock_guard<std::mutex> lk(sus_mutex_);
             sus_.reset();
         }
-        auto sus = work();
+        std::shared_ptr<SusResult> sus;
+        try {
+            sus = work();
+        } catch (const std::exception& error) {
+            spdlog::error("SusLoader: failed to prepare chart: {}", error.what());
+        }
         {
             std::lock_guard<std::mutex> lk(sus_mutex_);
             sus_ = sus;
+        }
+        if (sus) {
+            emit SusUpdated(sus);
         }
         promise.set_value(sus);
         emit LoadFinished();
@@ -584,52 +608,25 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadChartImpl(
         return nullptr;
     }
 
-    // 若不强制下载，则先看文件是否已存在
-    if (!force_download) {
-        const QString existing =
-            CheckChartFileExists(selected.title, difficulty, ChartsDir());
-        if (!existing.isEmpty()) {
-            MikuMikuWorld::SusParser parser;
-            auto sus = parser.parse(existing.toStdString());
-            spdlog::info("SusLoader: loaded cached sus: {}, diff: {}",
-                         selected.title.toUtf8().constData(),
-                         difficulty.toUtf8().constData());
-            auto result = std::make_shared<SusResult>();
-            result->sus = std::move(sus);
-            result->title = selected.title;
-            result->difficulty = difficulty;
-            emit SusUpdated(result);
-            return result;
+    auto path = force_download ? QString{} :
+        CheckChartFileExists(selected.title, difficulty, ChartsDir());
+    if (path.isEmpty()) {
+        const auto chart = GetChartData(selected.id, difficulty);
+        if (chart.isEmpty()) {
+            spdlog::error("SusLoader: failed to download chart data for song: {} diff: {}",
+                          selected.title.toUtf8().constData(), difficulty.toUtf8().constData());
+            return nullptr;
+        }
+        path = SaveChartToFile(selected.title, difficulty, chart, ChartsDir());
+        if (path.isEmpty()) {
+            spdlog::error("SusLoader: failed to save chart file");
+            return nullptr;
         }
     }
 
-    // 下载谱面
-    const QString chart = GetChartData(selected.id, difficulty);
-    if (chart.isEmpty()) {
-        spdlog::error(
-            "SusLoader: failed to download chart data for song: {} diff: {}",
-            selected.title.toUtf8().constData(),
-            difficulty.toUtf8().constData());
-        return nullptr;
-    }
-
-    const QString path = SaveChartToFile(selected.title, difficulty, chart,
-                                         ChartsDir());
-    if (path.isEmpty()) {
-        spdlog::error("SusLoader: failed to save chart file");
-        return nullptr;
-    }
-
-    // 解析
-    MikuMikuWorld::SusParser parser;
-    auto sus = parser.parse(path.toStdString());
-    spdlog::info("SusLoader: successfully loaded sus file: {}",
-                 path.toUtf8().constData());
-    auto result = std::make_shared<SusResult>();
-    result->sus = std::move(sus);
+    auto result = PrepareChart(path);
     result->title = selected.title;
     result->difficulty = difficulty;
-    emit SusUpdated(result);
     return result;
 }
 

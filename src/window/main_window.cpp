@@ -8,8 +8,6 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFileDialog>
-#include <QFileInfo>
-#include <QFutureWatcher>
 #include <QLineEdit>
 #include <QComboBox>
 #include <QSettings>
@@ -27,24 +25,17 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
-#include <QtConcurrentRun>
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 #include "player/display_manager.h"
 #include "scene/scene_editor.h"
-#include "sus/trajectory_plot.h"
 
 namespace {
 
 constexpr int kMultiMaxLevelModeIndex = 2;
 constexpr int kDefaultMultiMaxLevel = 30;
-
-struct TrajectoryExportResult {
-    QString error;
-    int page_count = 0;
-};
 
 QSpinBox* CreateLoopCountSpin(QWidget* parent) {
     auto* spin = new psh::NoWheelWidget<QSpinBox>(parent);
@@ -105,7 +96,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         &psh::SusLoader::Instance(), &psh::SusLoader::LoadStarted, this,
         [this]() {
             QMetaObject::invokeMethod(
-                this, [this]() { sus_title_label_->setText("已加载: -"); },
+                this, [this]() {
+                    sus_title_label_->setText("已加载: -");
+                    sus_title_label_->setToolTip({});
+                },
                 Qt::QueuedConnection);
         });
     QObject::connect(
@@ -114,8 +108,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             QMetaObject::invokeMethod(
                 this,
                 [this, r]() {
-                    sus_title_label_->setText("已加载: " + r->title +
-                                              " 难度: " + r->difficulty);
+                    sus_title_label_->setText(r->local_path.isEmpty()
+                        ? "已加载: " + r->title + " 难度: " + r->difficulty
+                        : "已加载: " + r->title + "（本地 SUS）");
+                    sus_title_label_->setToolTip(r->local_path);
                 },
                 Qt::QueuedConnection);
         });
@@ -391,6 +387,7 @@ void MainWindow::SetupUi() {
     auto sus_group = new QGroupBox("SUS 加载");
     auto sus_layout = new QVBoxLayout(sus_group);
     sus_title_label_ = new QLabel("已加载: -", this);
+    sus_title_label_->setTextFormat(Qt::PlainText);
     // 手动输入歌名
     auto sus_name_layout = new QHBoxLayout();
     sus_name_edit_ = new QLineEdit(this);
@@ -416,11 +413,15 @@ void MainWindow::SetupUi() {
     auto sus_buttons_layout = new QHBoxLayout();
     sus_buttons_layout->addWidget(sus_refresh_songs_button_);
     sus_buttons_layout->addWidget(sus_reload_button_);
-    sus_export_trajectory_button_ = new QPushButton("导出轨迹图", this);
-    sus_buttons_layout->addWidget(sus_export_trajectory_button_);
+    auto* load_file_button = new QPushButton("加载本地 SUS…", this);
+    sus_buttons_layout->addWidget(load_file_button);
+    connect(load_file_button, &QPushButton::clicked, this, [this] {
+        const auto current = psh::SusLoader::GetSus();
+        const auto path = QFileDialog::getOpenFileName(
+            this, "加载本地 SUS", current ? current->local_path : QString{}, "SUS 谱面 (*.sus)");
+        if (!path.isEmpty()) psh::SusLoader::LoadSusByFile(path);
+    });
     sus_layout->addLayout(sus_buttons_layout);
-    connect(sus_export_trajectory_button_, &QPushButton::clicked,
-            this, &MainWindow::OnExportSusTrajectoryClicked);
 
     left_layout->addWidget(sus_group);
 
@@ -487,6 +488,11 @@ void MainWindow::CreateConnections() {
 
 
     connect(sus_reload_button_, &QPushButton::clicked, this, [this]() {
+        const auto current = psh::SusLoader::GetSus();
+        if (current && !current->local_path.isEmpty()) {
+            psh::SusLoader::LoadSusByFile(current->local_path);
+            return;
+        }
         int idx = sus_matches_combo_->currentIndex();
         if (idx < 0 || idx >= static_cast<int>(sus_matches_cache_.size()))
             return;
@@ -768,45 +774,6 @@ void MainWindow::OnSusLoadByNameClicked() {
     }
     status_label_->setText("状态: 正在按歌名加载...");
     psh::SusLoader::LoadSusByName(song, "", false, false);
-}
-
-void MainWindow::OnExportSusTrajectoryClicked() {
-    const auto sus_path = QFileDialog::getOpenFileName(
-        this, "选择 SUS 谱面", {}, "SUS 谱面 (*.sus)");
-    if (sus_path.isEmpty()) return;
-
-    const QFileInfo sus_info(sus_path);
-    const auto default_path = sus_info.dir().filePath(sus_info.completeBaseName() + "-轨迹.png");
-    auto png_path = QFileDialog::getSaveFileName(
-        this, "保存轨迹图", default_path, "PNG 图片 (*.png)");
-    if (png_path.isEmpty()) return;
-    if (QFileInfo(png_path).suffix().isEmpty()) png_path += ".png";
-
-    sus_export_trajectory_button_->setEnabled(false);
-    statusBar()->showMessage("正在导出轨迹图…");
-    auto* watcher = new QFutureWatcher<TrajectoryExportResult>(this);
-    connect(watcher, &QFutureWatcher<TrajectoryExportResult>::finished, this,
-            [this, watcher, png_path] {
-        watcher->deleteLater();
-        sus_export_trajectory_button_->setEnabled(true);
-        const auto result = watcher->result();
-        if (result.error.isEmpty()) {
-            statusBar()->showMessage(QStringLiteral("已导出 %1 张轨迹图，首张保存到 %2")
-                                         .arg(result.page_count).arg(png_path), 6000);
-        } else {
-            statusBar()->clearMessage();
-            QMessageBox::warning(this, "轨迹图导出失败", result.error);
-        }
-    });
-    watcher->setFuture(QtConcurrent::run([sus_path, png_path] {
-        TrajectoryExportResult result;
-        try {
-            result.error = ExportSusTrajectoryPlot(sus_path, png_path, &result.page_count);
-        } catch (const std::exception& error) {
-            result.error = QStringLiteral("导出轨迹图时出错。%1").arg(QString::fromUtf8(error.what()));
-        }
-        return result;
-    }));
 }
 
 void MainWindow::OnSusMatchSongChanged(int index) {

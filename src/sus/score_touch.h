@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <optional>
 #include <vector>
 
 #include <MikuMikuWorld/NoteTypes.h>
@@ -13,34 +15,56 @@ struct SUS;
 
 namespace psh {
 
-struct NoteTouch {
-    Milliseconds offset{};
-    int tick{};
+enum class PlannedAction { Down, Move, Up };
+
+struct PlannedTouchEvent {
+    Milliseconds offset;
     float lane;
-    bool friction;
-    MikuMikuWorld::FlickType flick;
-    float half_width{};
+    float slide_height;
+    PlannedAction action;
 };
 
-struct HoldStepTouch {
-    Milliseconds offset{};
-    float lane;
+struct TouchContact {
+    std::size_t id;
+    std::vector<PlannedTouchEvent> events;
 };
 
-struct HoldTouch {
-    NoteTouch start;
-    NoteTouch end;
-    std::vector<HoldStepTouch> steps;
+enum class JudgmentAction { Press, Release, Sustain, Slide };
+
+// Inclusive Move indices for one gesture within a friction chain.
+struct SlideSegment {
+    std::size_t first;
+    std::size_t last;
+};
+
+struct JudgmentAssignment {
+    int note_id;
+    int tick;
+    JudgmentAction action;
+    std::size_t contact_id;
+    std::optional<SlideSegment> segment{};
+};
+
+struct JudgmentRequirement {
+    int note_id;
+    int tick;
+    Milliseconds offset;
+    float lane;
+    float half_width;
+    JudgmentAction action;
+    Milliseconds tolerance{};
+    MikuMikuWorld::FlickType flick{};
+    bool friction{};
 };
 
 struct ScoreTouch {
-    std::vector<NoteTouch> notes;
-    std::vector<HoldTouch> holds;
+    std::vector<TouchContact> contacts;
+    std::vector<JudgmentAssignment> assignments;
+    std::vector<JudgmentRequirement> requirements;
 };
 
 MikuMikuWorld::Score ConvertSusToScore(const MikuMikuWorld::SUS& sus);
-ScoreTouch ScoreToTouch(const MikuMikuWorld::Score& score,
-                        std::vector<HoldTouch>* authored_holds = nullptr);
+ScoreTouch ScoreToTouch(const MikuMikuWorld::Score& score);
 std::chrono::duration<double, std::milli> EstimateSusHitDelay(
     const MikuMikuWorld::Score& score, int note_tick, Milliseconds nominal_delay);
 

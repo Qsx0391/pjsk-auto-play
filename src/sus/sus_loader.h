@@ -19,8 +19,8 @@
 #include <QUrl>
 #include <QObject>
 #include <opencv2/opencv.hpp>
-#include <MikuMikuWorld/SUS.h>
 #include "common/song_level.h"
+#include "sus/score_touch.h"
 
 namespace psh {
 
@@ -39,14 +39,17 @@ public:
     };
 
     struct SusResult {
-        MikuMikuWorld::SUS sus;
+        MikuMikuWorld::Score score;
+        ScoreTouch touch_plan;
         QString title;
         QString difficulty;
+        QString local_path;
     };
 
     ~SusLoader() = default;
 
     static SusLoader& Instance();
+    static void LoadSusByFile(const QString& path);
 
     static void LoadSusByName(const QString& song_name,
                               const QString& difficulty,

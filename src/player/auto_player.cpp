@@ -283,7 +283,7 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
         sus = SusLoader::GetSus();
     }
     if (sus) {
-        SusPlayLoop(sus->sus, scene);
+        SusPlayLoop(*sus, scene);
     } else {
         if (pc_.sus_mode) {
             spdlog::info("No usable SUS chart for this round; using CV play");

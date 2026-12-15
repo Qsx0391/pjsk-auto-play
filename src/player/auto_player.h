@@ -26,22 +26,20 @@
 
 namespace psh {
 
-// clang-format off
 struct PlayConfig {
-    int hold_cnt             = 6;
+    int hold_cnt = 6;
     Milliseconds check_loop_delay = kDisplayDelay;
     Milliseconds cv_hit_delay{-40};
     Milliseconds sus_hit_delay{-30};
     SpeedFactor speed_factor = SpeedFactor::kSpeed11x;
-    SongDifficulty max_diff  = SongDifficulty::kHard;
-    bool sus_mode            = false;
-    bool auto_hit_delay      = false;
-    bool auto_select         = false;
+    SongDifficulty max_diff = SongDifficulty::kHard;
+    bool sus_mode = false;
+    bool auto_hit_delay = false;
+    bool auto_select = false;
     std::optional<int> max_level;
     int loop_count = 0;
     SceneItem multi_song_choice_button = SceneItem::Random;
 };
-// clang-format on
 
 enum class PlayMode { kOnce, kSolo, kMulti };
 
@@ -65,7 +63,7 @@ private:
     void MainLoop();
     bool PlayScene(const Scene& scene);
     void SimpleCvPlayLoop(const Scene &scene);
-    void SusPlayLoop(const MikuMikuWorld::SUS &sus, const Scene &scene);
+    void SusPlayLoop(const SusLoader::SusResult& song, const Scene& scene);
 
     void StartHoldTouch(TouchExecutor &executor, HorizontalSegment hit_line) const;
     void ExecuteTouch(TouchExecutor &executor, const Note &note,

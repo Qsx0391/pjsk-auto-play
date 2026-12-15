@@ -110,7 +110,7 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
             note.color       = color_enum;
             note.box         = box;
             note.hit_pos     = hit_line_.PosOf(line, pos);
-            note.hit_time = EstimateHitTimeFromTrackRow(pos.y - track_area_.y) + frame.capture_time;
+            note.hit_time    = EstimateHitTimeFromTrackRow(pos.y - track_area_.y) + frame.capture_time;
             note.hit_width   = projected_width;
             note.hold        = FindHoldType(frame, color_enum, box);
             note.is_slide    = color_enum == NoteColor::Red || color_enum == NoteColor::Yellow;

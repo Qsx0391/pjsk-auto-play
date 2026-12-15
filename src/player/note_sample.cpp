@@ -8,7 +8,7 @@ namespace psh {
 std::vector<Note> NoteTracker::Update(
     TimePoint frame_time,
     const std::vector<std::pair<NoteColor, std::vector<Note>>>& observations,
-    Milliseconds hit_delay, Milliseconds poll_interval) {
+    Milliseconds poll_interval) {
     constexpr Milliseconds kMaxHitTimeDifference{52};
     constexpr int kMaxPositionDifference = 32;
     constexpr Milliseconds kOcclusionTime{130};
@@ -86,7 +86,7 @@ std::vector<Note> NoteTracker::Update(
                    2 * std::abs(track.note.hit_pos.x - note.hit_pos.x) +
                            note.hit_width <= track.note.hit_width + 24 &&
                    (track.note.color == note.color ||
-                    frame_time >= track.note.hit_time + hit_delay);
+                    frame_time >= track.note.hit_time);
         });
         if (!fragment) tracks_.push_back({note, frame_time});
     }
@@ -94,10 +94,7 @@ std::vector<Note> NoteTracker::Update(
     std::vector<Note> ready;
     for (auto& track : tracks_) {
         if (track.submitted) continue;
-        const auto early = track.note.IsHoldEnd() || track.note.color == NoteColor::Green ||
-                             track.note.color == NoteColor::Yellow
-                                 ? kHoldDelay : track.note.SlideDelay();
-        const auto deadline = track.note.hit_time + hit_delay + early;
+        const auto deadline = track.note.hit_time;
         if (track.count >= 2 || deadline <= frame_time + poll_interval ||
             frame_time - track.last_seen >= kOcclusionTime) {
             ready.push_back(track.note);

@@ -1,8 +1,10 @@
 #include "sus/hold_trajectory.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <utility>
 
 #include "player/auto_play_constant.h"
@@ -14,7 +16,25 @@ using namespace std::chrono_literals;
 namespace MMW = MikuMikuWorld;
 
 constexpr auto kHoldSmoothingSigma = 20ms;
-constexpr auto kHoldSmoothingRadius = 3 * kHoldSmoothingSigma;
+constexpr auto kFixedNodeGap = 25ms;
+constexpr auto kFixedWindowPadding = 100ms;
+constexpr auto kFixedEndpointSnapGap = 50ms;
+constexpr auto kPlanningInterval = 5ms;
+constexpr float kLaneCount = 12.0f;
+
+struct FixedTouchWindow {
+    Milliseconds begin;
+    Milliseconds end;
+};
+
+std::pair<float, float> LaneBounds(float center, float half_width) {
+    return {std::clamp(center - half_width, 0.0f, kLaneCount),
+            std::clamp(center + half_width, 0.0f, kLaneCount)};
+}
+
+std::pair<float, float> JudgmentBounds(const HoldPathPoint& point) {
+    return LaneBounds(point.judgment_lane.value_or(point.note.lane), point.note.half_width);
+}
 
 float lerp(float start, float end, float percentage) {
     return start + percentage * (end - start);
@@ -37,347 +57,324 @@ std::function<float(float, float, float)> getEaseFunction(MMW::EaseType ease) {
     return lerp;
 }
 
-std::vector<HoldStepTouch> SmoothHoldPath(const HoldPath& path) {
-    const auto begin = path.front().note.offset;
-    const auto end = path.back().note.offset;
-    if (end <= begin) {
-        return {};
+NoteTouch TouchAt(Milliseconds time, float lane) {
+    return {time, -1, lane, false, MMW::FlickType::None};
+}
+
+// Keep interpolation on the original curve, but restrict the smoothing kernel
+// to one moving interval. Synthetic handoff positions stay on the curve.
+HoldTouch SmoothMovingPart(const HoldPath& path, Milliseconds begin, Milliseconds end) {
+    HoldPathPoint start = path.front();
+    HoldPathPoint finish = path.back();
+    if (begin != start.note.offset) {
+        start = {TouchAt(begin, HoldLaneAt(path, begin)), MMW::EaseType::Linear};
+    }
+    if (end != finish.note.offset) {
+        finish = {TouchAt(end, HoldLaneAt(path, end)), MMW::EaseType::Linear};
+    }
+    HoldTouch hold{start.note, finish.note, {}};
+    if (end <= begin) return hold;
+
+    std::vector<const HoldPathPoint*> anchors{&start};
+    for (const auto& point : path) {
+        if ((point.note.friction || point.is_judgment) &&
+            point.note.offset > begin && point.note.offset < end) {
+            anchors.push_back(&point);
+        }
+    }
+    anchors.push_back(&finish);
+    std::vector<Milliseconds> sample_times;
+    for (const auto* anchor : anchors) {
+        sample_times.push_back(anchor->note.offset);
+    }
+    for (auto time = begin + kTouchSampleInterval; time < end; time += kTouchSampleInterval) {
+        sample_times.push_back(time);
+    }
+    std::sort(sample_times.begin(), sample_times.end());
+    sample_times.erase(std::unique(sample_times.begin(), sample_times.end()), sample_times.end());
+    std::vector<HoldStepTouch> samples;
+    samples.reserve(sample_times.size());
+    for (const auto time : sample_times) {
+        const auto lane = time == begin ? start.note.lane : HoldLaneAt(path, time);
+        samples.push_back({time, lane});
     }
 
-    std::vector<HoldStepTouch> samples{{begin, path.front().note.lane}};
-    for (auto time = begin + kHoldSampleInterval; time < end; time += kHoldSampleInterval) {
-        samples.push_back({time, HoldLaneAt(path, time)});
-    }
-    samples.push_back({end, path.back().note.lane});
-
-    std::vector<HoldStepTouch> steps;
-    steps.reserve(samples.size() - 1);
+    hold.steps.reserve(samples.size() - 1);
     auto window_start = samples.begin();
-    for (auto sample = samples.begin() + 1; sample != samples.end() - 1; ++sample) {
+    auto next_anchor = anchors.begin();
+    for (auto sample = samples.begin(); sample != samples.end(); ++sample) {
         const auto time = sample->offset;
-        while (window_start->offset < time - kHoldSmoothingRadius) {
+        constexpr auto radius = 3 * kHoldSmoothingSigma;
+        while ((*next_anchor)->note.offset < time) {
+            ++next_anchor;
+        }
+        while (window_start->offset < time - radius) {
             ++window_start;
         }
 
         float weighted_lane = 0.0f;
         float total_weight = 0.0f;
         for (auto point = window_start;
-             point != samples.end() && point->offset <= time + kHoldSmoothingRadius;
+             point != samples.end() && point->offset <= time + radius;
              ++point) {
-            const float distance =
-                static_cast<float>((point->offset - time).count()) / kHoldSmoothingSigma.count();
-            const float weight = std::exp(-0.5f * distance * distance);
+            const auto delta = point->offset - time;
+            if (delta < -radius) {
+                continue;
+            }
+            const float normalized = static_cast<float>(delta.count()) / kHoldSmoothingSigma.count();
+            const float weight = std::exp(-0.5f * normalized * normalized);
             weighted_lane += point->lane * weight;
             total_weight += weight;
         }
 
-        // Fade in and out near the endpoints to preserve the authored head and tail lanes.
-        const auto edge_distance = std::min({time - begin, end - time, kHoldSmoothingRadius});
-        const float blend = static_cast<float>(edge_distance.count()) / kHoldSmoothingRadius.count();
-        steps.push_back({time, lerp(sample->lane, weighted_lane / total_weight, blend)});
+        float lane = weighted_lane / total_weight;
+        if ((*next_anchor)->note.offset == time) {
+            const auto [lower, upper] = JudgmentBounds(**next_anchor);
+            lane = std::clamp(lane, lower, upper);
+        }
+        if (time == begin) {
+            hold.start.lane = lane;
+        } else {
+            hold.steps.push_back({time, lane});
+        }
     }
-    steps.push_back(samples.back());
-    return steps;
+    hold.end.lane = hold.steps.back().lane;
+    return hold;
 }
 
-constexpr auto kPlanningInterval = 5ms;
-constexpr float kCoverageRadius = 1.5f;
-constexpr float kLaneCount = 12.0f;
-
-struct TouchSample {
-    Milliseconds time;
-    float target;
-    float lower;
-    float upper;
-};
-
-struct TouchStroke {
-    std::size_t original_path;
-    HoldTouch hold;
-    std::vector<std::size_t> samples;
-};
-
-struct SampleFrame {
-    std::size_t begin;
-    std::size_t end;
-};
-
-struct ProjectionBlock {
-    std::size_t begin, end;
-    float sum, lower, upper, lane;
-};
-
-// Keep the left-to-right order. Fixed endpoints may require adjacent strokes to meet.
-bool ProjectFrame(const std::vector<TouchSample>& samples, SampleFrame frame,
-                  std::vector<float>& lanes, std::vector<ProjectionBlock>& blocks) {
-    blocks.clear();
-    for (auto i = frame.begin; i < frame.end; ++i) {
-        const float value = lanes[i];
-        const float lower = samples[i].lower;
-        const float upper = samples[i].upper;
-        blocks.push_back({i, i + 1, value, lower, upper, std::clamp(value, lower, upper)});
-        while (blocks.size() > 1 && blocks[blocks.size() - 2].lane > blocks.back().lane) {
-            const auto right = blocks.back();
-            blocks.pop_back();
-            auto& left = blocks.back();
-            left.end = right.end;
-            left.sum += right.sum;
-            left.lower = std::max(left.lower, right.lower);
-            left.upper = std::min(left.upper, right.upper);
-            if (left.lower > left.upper) {
-                return false;
-            }
-            left.lane = std::clamp(left.sum / (left.end - left.begin), left.lower, left.upper);
+std::vector<FixedTouchWindow> BuildFixedWindows(const HoldPath& path,
+                                               std::vector<HoldTouch>& contacts) {
+    std::vector<FixedTouchWindow> fast_segments;
+    std::vector<const HoldPathPoint*> nodes;
+    for (const auto& point : path) {
+        if (!point.is_control_point) {
+            continue;
+        }
+        if (!nodes.empty() && point.note.offset == nodes.back()->note.offset) {
+            // Match HoldLaneAt, which takes the last point at a shared timestamp.
+            nodes.back() = &point;
+        } else {
+            nodes.push_back(&point);
         }
     }
-    for (const auto& block : blocks) {
-        for (auto i = block.begin; i < block.end; ++i) {
-            lanes[i] = block.lane;
+    for (std::size_t i = 1; i < nodes.size(); ++i) {
+        const auto previous = nodes[i - 1]->note.offset;
+        const auto time = nodes[i]->note.offset;
+        const auto [previous_left, previous_right] = JudgmentBounds(*nodes[i - 1]);
+        const auto [left, right] = JudgmentBounds(*nodes[i]);
+        if (time - previous <= kFixedNodeGap && (previous_right < left || right < previous_left)) {
+            fast_segments.push_back({previous, time});
         }
     }
-    return true;
-}
-
-bool OptimizeTouchLanes(const std::vector<TouchSample>& samples,
-                        const std::vector<SampleFrame>& frames,
-                        const std::vector<TouchStroke>& strokes,
-                        std::vector<float>& lanes) {
-    for (const auto& sample : samples) {
-        lanes.push_back(sample.target);
-    }
-    std::vector<ProjectionBlock> blocks;
-    for (const auto frame : frames) {
-        if (!ProjectFrame(samples, frame, lanes, blocks)) {
-            return false;
-        }
+    if (fast_segments.empty()) {
+        return {};
     }
 
-    std::vector<float> current = lanes;
-    std::vector<float> next(lanes.size());
-    std::vector<float> gradient(lanes.size());
-    float momentum = 1.0f;
-    for (int iteration = 0; iteration < 600; ++iteration) {
-        for (std::size_t i = 0; i < samples.size(); ++i) {
-            gradient[i] = 0.15f * (lanes[i] - samples[i].target);
-        }
-        for (const auto frame : frames) {
-            for (auto i = frame.begin + 1; i < frame.end; ++i) {
-                const auto shortage = 12.0f * std::max(0.0f, kPreferredHoldSpacing - (lanes[i] - lanes[i - 1]));
-                gradient[i - 1] += shortage;
-                gradient[i] -= shortage;
-            }
-        }
-        for (const auto& stroke : strokes) {
-            const auto& points = stroke.samples;
-            for (std::size_t i = 1; i < points.size(); ++i) {
-                const auto previous = points[i - 1];
-                const auto point = points[i];
-                const auto speed = lanes[point] - lanes[previous];
-                gradient[previous] -= speed;
-                gradient[point] += speed;
-                if (i >= 2) {
-                    const auto before = points[i - 2];
-                    const auto acceleration = 15.0f * (speed - (lanes[previous] - lanes[before]));
-                    gradient[before] += acceleration;
-                    gradient[previous] -= 2.0f * acceleration;
-                    gradient[point] += acceleration;
-                }
-            }
-        }
-        for (std::size_t i = 0; i < lanes.size(); ++i) {
-            next[i] = lanes[i] - gradient[i] / 300.0f;
-        }
-        for (const auto frame : frames) {
-            if (!ProjectFrame(samples, frame, next, blocks)) {
-                return false;
-            }
-        }
-        const float next_momentum = (1.0f + std::sqrt(1.0f + 4.0f * momentum * momentum)) / 2.0f;
-        const float extrapolation = (momentum - 1.0f) / next_momentum;
-        for (std::size_t i = 0; i < lanes.size(); ++i) {
-            lanes[i] = next[i] + extrapolation * (next[i] - current[i]);
-        }
-        current.swap(next);
-        momentum = next_momentum;
-    }
-    lanes.swap(current);
-    return true;
-}
-
-bool PlanTouchGroup(const std::vector<HoldPath>& paths,
-                    const std::vector<std::size_t>& order, std::size_t begin,
-                    std::size_t end, Milliseconds group_end, std::vector<HoldTouch>& holds) {
     std::vector<Milliseconds> times;
-    const auto group_start = paths[order[begin]].front().note.offset;
-    for (auto time = group_start; time < group_end; time += kPlanningInterval) {
-        times.push_back(time);
+    for (const auto& point : path) {
+        times.push_back(point.note.offset);
     }
-    for (auto i = begin; i < end; ++i) {
-        const auto& path = paths[order[i]];
-        const auto& head = path.front().note;
-        const auto& tail = path.back().note;
-        if (head.offset >= tail.offset || head.friction || head.flick != MMW::FlickType::None) {
-            return false;
-        }
-        for (const auto& point : path) {
-            times.push_back(point.note.offset);
-        }
-        if (tail.flick != MMW::FlickType::None) {
-            const auto flick_start = tail.offset + kHoldEndSlideDelay;
-            if (flick_start <= head.offset) {
-                return false;
-            }
-            times.push_back(flick_start);
+    for (const auto& segment : fast_segments) {
+        for (auto time = segment.begin + kPlanningInterval; time < segment.end; time += kPlanningInterval) {
+            times.push_back(time);
         }
     }
     std::sort(times.begin(), times.end());
     times.erase(std::unique(times.begin(), times.end()), times.end());
 
-    std::vector<TouchSample> samples;
-    std::vector<SampleFrame> frames;
-    std::vector<TouchStroke> strokes;
-    std::vector<std::size_t> active, active_strokes;
-    std::vector<std::size_t> flick_slots(paths.size(), paths.size());
-    auto next_path = begin;
-    bool exchanged = false;
-    for (const auto time : times) {
-        while (next_path < end && paths[order[next_path]].front().note.offset == time) {
-            active.push_back(order[next_path++]);
-        }
-        const auto lane = [&](std::size_t i) {
-            const auto& path = paths[i];
-            const auto& tail = path.back().note;
-            return tail.flick != MMW::FlickType::None && time >= tail.offset + kHoldEndSlideDelay
-                ? tail.lane : HoldLaneAt(path, time);
+    constexpr float width = kFixedContactWidth;
+    constexpr int tile_count = static_cast<int>(kLaneCount / width);
+    const auto hold_begin = path.front().note.offset;
+    const auto hold_end = path.back().note.offset;
+    const auto first_contact = contacts.size();
+    std::vector<FixedTouchWindow> windows;
+    for (const auto& window : fast_segments) {
+        std::array<FixedTouchWindow, tile_count> occupied;
+        occupied.fill({window.end, window.begin});
+        const auto extend = [&](int tile, Milliseconds down, Milliseconds up) {
+            if (down < up) {
+                occupied[tile].begin = std::min(occupied[tile].begin, down);
+                occupied[tile].end = std::max(occupied[tile].end, up);
+            }
         };
-        std::sort(active.begin(), active.end(), [&](auto a, auto b) {
-            const float left = lane(a);
-            const float right = lane(b);
-            return left == right ? a < b : left < right;
-        });
-
-        const auto first_sample = samples.size();
-        // The targets can exchange ranks, while live strokes keep their relative order.
-        for (std::size_t rank = 0; rank < active.size(); ++rank) {
-            const auto index = active[rank];
-            const auto& head = paths[index].front().note;
-            const auto& tail = paths[index].back().note;
-            const bool is_head = head.offset == time;
-            const bool is_tail = tail.offset == time;
-            const bool flicking = tail.flick != MMW::FlickType::None &&
-                                  time >= tail.offset + kHoldEndSlideDelay;
-            if (is_head) {
-                active_strokes.insert(active_strokes.begin() + rank, strokes.size());
-                strokes.push_back({index, {head, tail, {}}, {}});
+        for (auto time = std::lower_bound(times.begin(), times.end(), window.begin);
+             *time < window.end; ++time) {
+            const auto start = *time;
+            const auto end = *std::next(time);
+            const float from = HoldLaneAt(path, start);
+            const float to = HoldLaneAt(path, end);
+            if (from == to) {
+                const auto tile = std::clamp(static_cast<int>(from / width), 0, tile_count - 1);
+                extend(tile, start, end);
+                continue;
             }
-            const auto slot = active_strokes[rank];
-            auto& stroke = strokes[slot];
-            exchanged |= stroke.original_path != index;
-            if (flicking) {
-                // Playback keeps the horizontal coordinate fixed during the tail gesture.
-                if (std::abs(tail.lane - HoldLaneAt(paths[index], time)) > kCoverageRadius) {
-                    return false;
+            for (int tile = 0; tile < tile_count; ++tile) {
+                const float left = tile * width;
+                const float right = left + width;
+                if (std::max(from, to) < left || std::min(from, to) >= right) {
+                    continue;
                 }
-                if (flick_slots[index] == paths.size()) {
-                    flick_slots[index] = slot;
-                } else if (flick_slots[index] != slot) {
-                    return false;
-                }
-            }
-            const float target = lane(index);
-            const bool fixed = is_head || is_tail || flicking;
-            const float lower = fixed ? target : std::max(0.0f, target - kCoverageRadius);
-            const float upper = fixed ? target : std::min(kLaneCount, target + kCoverageRadius);
-            if (lower > upper) {
-                return false;
-            }
-            stroke.samples.push_back(samples.size());
-            samples.push_back({time, target, lower, upper});
-            if (is_tail) {
-                stroke.hold.end = tail;
+                const auto elapsed = (end - start).count();
+                const auto first = std::clamp((left - from) / (to - from), 0.0f, 1.0f);
+                const auto last = std::clamp((right - from) / (to - from), 0.0f, 1.0f);
+                // Avoid rounding an integral crossing a millisecond outward due to float error.
+                constexpr float epsilon_ms = 0.0001f;
+                const auto down = start + Milliseconds{static_cast<long long>(
+                    std::floor(std::min(first, last) * elapsed + epsilon_ms))};
+                const auto up = start + Milliseconds{static_cast<long long>(
+                    std::ceil(std::max(first, last) * elapsed - epsilon_ms))};
+                extend(tile, down, up);
             }
         }
-        if (!active.empty()) {
-            frames.push_back({first_sample, samples.size()});
+        // Only the fast segment chooses tiles. Padding must not introduce new ones.
+        FixedTouchWindow span{window.end, window.begin};
+        for (int tile = 0; tile < tile_count; ++tile) {
+            const auto [enter, leave] = occupied[tile];
+            if (enter >= leave) continue;
+            const auto down = std::max(hold_begin, enter - kFixedWindowPadding);
+            const auto up = std::min(hold_end, leave + kFixedWindowPadding);
+            const float lane = (tile + 0.5f) * width;
+            contacts.push_back({TouchAt(down, lane), TouchAt(up, lane), {}, true});
+            span.begin = std::min(span.begin, down);
+            span.end = std::max(span.end, up);
         }
-        for (std::size_t rank = active.size(); rank > 0; --rank) {
-            const auto i = rank - 1;
-            if (paths[active[i]].back().note.offset == time) {
-                active.erase(active.begin() + i);
-                active_strokes.erase(active_strokes.begin() + i);
-            }
+        // Moving parts are cut only on this path. Same-tile contacts merge globally later.
+        if (span.begin >= span.end) continue;
+        if (!windows.empty() && windows.back().end >= span.begin) {
+            windows.back().end = std::max(windows.back().end, span.end);
+        } else {
+            windows.push_back(span);
         }
     }
+    if (windows.empty()) return windows;
+    const auto first = windows.front().begin;
+    const auto last = windows.back().end;
+    if (first - hold_begin < kFixedEndpointSnapGap) windows.front().begin = hold_begin;
+    if (hold_end - last < kFixedEndpointSnapGap) windows.back().end = hold_end;
+    for (auto i = first_contact; i < contacts.size(); ++i) {
+        auto& contact = contacts[i];
+        if (contact.start.offset == first) contact.start.offset = windows.front().begin;
+        if (contact.end.offset == last) contact.end.offset = windows.back().end;
+    }
+    return windows;
+}
 
-    std::vector<float> lanes;
-    if (!exchanged || !OptimizeTouchLanes(samples, frames, strokes, lanes)) {
-        return false;
+void AssignEndpoint(std::vector<HoldTouch>& contacts, const HoldPathPoint& point, bool is_start,
+                    std::vector<HoldTouch>& holds, std::vector<NoteTouch>& notes) {
+    auto note = point.note;
+    if (note.end_without_judgment || note.start_without_judgment) {
+        return;
     }
-    for (auto& stroke : strokes) {
-        for (std::size_t i = 1; i < stroke.samples.size(); ++i) {
-            const auto index = stroke.samples[i];
-            stroke.hold.steps.push_back({samples[index].time, lanes[index]});
+    const auto [lower, upper] = JudgmentBounds(point);
+    // Sustain requirements are resolved against all final contacts, including
+    // adjacent moving parts, using the tolerance of the chart judgment.
+    if (note.friction && note.flick == MMW::FlickType::None) return;
+    if (!is_start || note.flick == MMW::FlickType::None) {
+        for (auto& contact : contacts) {
+            auto& endpoint = is_start ? contact.start : contact.end;
+            if (endpoint.offset == note.offset && endpoint.lane >= lower && endpoint.lane <= upper &&
+                endpoint.flick == MMW::FlickType::None &&
+                (endpoint.tick == -1 || (!is_start && note.flick == MMW::FlickType::None))) {
+                note.lane = endpoint.lane;
+                endpoint = note;
+                if (!is_start && note.flick == MMW::FlickType::None && note.judgment_id) {
+                    contact.release_judgments.push_back(*note.judgment_id);
+                }
+                return;
+            }
         }
-        holds.push_back(std::move(stroke.hold));
     }
-    return true;
+    note.friction = false;
+    if (is_start || note.flick != MMW::FlickType::None) {
+        notes.push_back(note);
+    } else {
+        holds.push_back({TouchAt(note.offset - kTapDuration, note.lane), note, {}, false, true});
+    }
+}
+
+void EmitHold(const HoldPath& path, const std::vector<FixedTouchWindow>& windows, std::vector<HoldTouch>& contacts,
+              std::vector<HoldTouch>& holds, std::vector<NoteTouch>& notes) {
+    const auto begin = path.front().note.offset;
+    const auto end = path.back().note.offset;
+    auto resume = begin;
+    for (auto& window : windows) {
+        if (window.end <= resume || window.begin >= end) {
+            continue;
+        }
+        if (begin >= window.begin) {
+            AssignEndpoint(contacts, path.front(), true, holds, notes);
+        } else if (resume < window.begin) {
+            holds.push_back(SmoothMovingPart(path, resume, window.begin));
+        }
+        if (end <= window.end) {
+            AssignEndpoint(contacts, path.back(), false, holds, notes);
+            return;
+        }
+        resume = window.end;
+    }
+    holds.push_back(SmoothMovingPart(path, resume, end));
 }
 
 } // namespace
 
-float HoldLaneAt(const HoldPath& path, Milliseconds offset) {
+HoldCrossSection HoldCrossSectionAt(const HoldPath& path, Milliseconds offset) {
     const auto next = std::upper_bound(
         path.begin(), path.end(), offset,
         [](Milliseconds time, const HoldPathPoint& point) { return time < point.note.offset; });
     if (next == path.begin()) {
-        return path.front().note.lane;
+        return {path.front().note.lane, path.front().note.half_width};
     }
     const auto& prev = *(next - 1);
     if (next == path.end()) {
-        return prev.note.lane;
+        return {prev.note.lane, prev.note.half_width};
     }
     const auto elapsed = offset - prev.note.offset;
     const auto duration = next->note.offset - prev.note.offset;
     const auto ratio = static_cast<float>(elapsed.count()) / duration.count();
-    return getEaseFunction(prev.ease)(prev.note.lane, next->note.lane, ratio);
+    const auto ease = getEaseFunction(prev.ease);
+    return {ease(prev.note.lane, next->note.lane, ratio),
+            ease(prev.note.half_width, next->note.half_width, ratio)};
 }
 
-HoldTouch SampleAuthoredHold(const HoldPath& path) {
-    HoldTouch hold{path.front().note, path.back().note, {}};
-    for (std::size_t i = 1; i < path.size(); ++i) {
-        const auto end = path[i].note.offset;
-        for (auto time = path[i - 1].note.offset + kHoldSampleInterval;
-             time < end; time += kHoldSampleInterval) {
-            hold.steps.push_back({time, HoldLaneAt(path, time)});
+void BuildHoldTrajectories(const std::vector<HoldPath>& paths,
+                           std::vector<HoldTouch>& holds, std::vector<NoteTouch>& notes) {
+    const auto first = holds.size();
+    std::vector<HoldTouch> contacts;
+    std::vector<std::vector<FixedTouchWindow>> windows;
+    windows.reserve(paths.size());
+    for (const auto& path : paths) {
+        windows.push_back(BuildFixedWindows(path, contacts));
+    }
+    std::sort(contacts.begin(), contacts.end(), [](const HoldTouch& a, const HoldTouch& b) {
+        if (a.start.lane != b.start.lane) {
+            return a.start.lane < b.start.lane;
         }
-        hold.steps.push_back({end, path[i].note.lane});
-    }
-    return hold;
-}
-
-void BuildOrdinaryHolds(const std::vector<HoldPath>& paths,
-                        std::vector<HoldTouch>& holds) {
-    std::vector<std::size_t> order;
-    for (std::size_t i = 0; i < paths.size(); ++i) {
-        order.push_back(i);
-    }
-    std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) {
-        return paths[a].front().note.offset < paths[b].front().note.offset;
+        return a.start.offset < b.start.offset;
     });
-    for (std::size_t begin = 0; begin < order.size();) {
-        auto end = begin + 1;
-        auto group_end = paths[order[begin]].back().note.offset;
-        while (end < order.size() && paths[order[end]].front().note.offset < group_end) {
-            group_end = std::max(group_end, paths[order[end]].back().note.offset);
-            ++end;
+    std::vector<HoldTouch> merged;
+    for (auto& contact : contacts) {
+        if (!merged.empty() && merged.back().start.lane == contact.start.lane &&
+            merged.back().end.offset >= contact.start.offset) {
+            merged.back().end.offset = std::max(merged.back().end.offset, contact.end.offset);
+        } else {
+            merged.push_back(std::move(contact));
         }
-        if (end - begin < 2 || !PlanTouchGroup(paths, order, begin, end, group_end, holds)) {
-            for (auto i = begin; i < end; ++i) {
-                const auto& path = paths[order[i]];
-                holds.push_back({path.front().note, path.back().note, SmoothHoldPath(path)});
-            }
+    }
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        EmitHold(paths[i], windows[i], merged, holds, notes);
+    }
+    std::stable_sort(merged.begin(), merged.end(), [](const HoldTouch& a, const HoldTouch& b) {
+        return a.start.offset < b.start.offset;
+    });
+    holds.insert(holds.end(), std::make_move_iterator(merged.begin()),
+                 std::make_move_iterator(merged.end()));
+    for (auto i = first; i < holds.size(); ++i) {
+        auto& hold = holds[i];
+        const auto& end = hold.end;
+        if (hold.release_judgments.empty() && end.judgment_id && !end.end_without_judgment &&
+            !end.friction && end.flick == MMW::FlickType::None) {
+            hold.release_judgments.push_back(*end.judgment_id);
         }
-        begin = end;
     }
 }
 
