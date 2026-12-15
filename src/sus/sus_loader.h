@@ -81,6 +81,7 @@ private:
     // clang-format off
     inline static const QString kSekaiViewerDb  = QStringLiteral("https://sekai-world.github.io/sekai-master-db-diff");
     inline static const QString kSekaiAssets    = QStringLiteral("https://storage.sekai.best/sekai-jp-assets");
+    inline static const QString kSekaiAssetsMirror = QStringLiteral("https://storage.exmeaning.com/sekai-jp-assets");
     inline static const QString kDefaultSongsCache = QStringLiteral("cache/songs_cache.json");
     inline static const QString kDefaultChartsDir  = QStringLiteral("charts");
     // clang-format on

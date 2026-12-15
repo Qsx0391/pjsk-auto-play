@@ -369,9 +369,13 @@ QString SusLoader::GetChartData(int song_id, const QString& difficulty) {
                  song_id, difficulty.toUtf8().constData());
     const QString song_id_str =
         QStringLiteral("%1_01").arg(song_id, 4, 10, QLatin1Char('0'));
-    const QByteArray data = FetchUrlWithRetry(QUrl(
-        kSekaiAssets + QStringLiteral("/music/music_score/") + song_id_str +
-        QStringLiteral("/") + difficulty + QStringLiteral(".txt")));
+    const QString path = QStringLiteral("/music/music_score/") + song_id_str +
+                         QStringLiteral("/") + difficulty + QStringLiteral(".txt");
+    QByteArray data = FetchUrlWithRetry(QUrl(kSekaiAssets + path));
+    if (data.isEmpty()) {
+        spdlog::info("SusLoader: trying the chart asset mirror");
+        data = FetchUrlWithRetry(QUrl(kSekaiAssetsMirror + path));
+    }
     return QString::fromUtf8(data);
 }
 
@@ -709,6 +713,9 @@ QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url, std::chrono::mi
             url = new_url;
         }
         reply->deleteLater();
+        if (last_http_status == 403 || last_http_status == 404) {
+            return QByteArray();
+        }
         if (attempt == max_attempts) {
             spdlog::error("SusLoader: all attempts failed: url={}",
                           initial_url.toString().toUtf8().constData());
