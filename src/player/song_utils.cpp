@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <type_traits>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
@@ -115,16 +117,11 @@ cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area) {
     return warped;
 }
 
-std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img) {
-    std::vector<SongStatus> res;
+static MultiSongStatuses FindMultiSongStatus(const cv::Mat& img) {
+    MultiSongStatuses res{};
     const auto scene = Scenes::GetScene(SceneId::MultiSongConfirm);
-
-    constexpr std::array<SceneItem, static_cast<int>(SongDifficulty::Count)> status_points = {
-        SceneItem::EasyStatus, SceneItem::NormalStatus, SceneItem::HardStatus,
-        SceneItem::ExpertStatus, SceneItem::MasterStatus, SceneItem::AppendStatus,
-    };
-    for (SceneItem item : status_points) {
-        cv::Point pos = scene->GetPoint(item);
+    for (std::size_t i = 0; i < res.size(); ++i) {
+        cv::Point pos = scene->GetPoint(kMultiDifficulties[i].status);
         cv::Vec3b color = img.at<cv::Vec3b>(pos);
 
         auto best = std::min_element(
@@ -133,8 +130,7 @@ std::vector<SongStatus> FindMultiSongStatus(const cv::Mat& img) {
                 return cv::norm(color - a) < cv::norm(color - b);
             });
 
-        res.push_back(
-            static_cast<SongStatus>(best - kSongStatusColors.begin()));
+        res[i] = static_cast<SongStatus>(best - kSongStatusColors.begin());
     }
     return res;
 }
@@ -149,10 +145,10 @@ MultiSongLevels ReadMultiSongLevels(const cv::Mat& img) {
         return levels;
     }
 
-    std::vector<cv::Mat> crops(kMultiDifficultyButtons.size());
+    std::vector<cv::Mat> crops(kMultiDifficulties.size());
     bool has_crop = false;
-    for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
-        const auto center = scene->GetButton(kMultiDifficultyButtons[i]);
+    for (std::size_t i = 0; i < kMultiDifficulties.size(); ++i) {
+        const auto center = scene->GetButton(kMultiDifficulties[i].button);
         if (HasDifficultyBadge(img, center, kDifficultyColors[i])) {
             crops[i] = PrepareLevelImage(img, center);
             has_crop |= !crops[i].empty();
@@ -170,7 +166,7 @@ MultiSongLevels ReadMultiSongLevels(const cv::Mat& img) {
 MultiSongLevels LevelsFromMap(const QHash<QString, SongLevel>& levels) {
     MultiSongLevels result{};
     for (std::size_t i = 0; i < result.size(); ++i) {
-        const auto level = levels.value(kDifficultyStrs[i]);
+        const auto level = levels.value(kMultiDifficulties[i].Name());
         if (level.number > 0) {
             result[i] = level;
         }
@@ -178,39 +174,31 @@ MultiSongLevels LevelsFromMap(const QHash<QString, SongLevel>& levels) {
     return result;
 }
 
-std::optional<SongDifficulty> SelectMultiDifficultyByLevel(
-    const MultiSongLevels& levels, int max_level) {
-    std::optional<SongDifficulty> selected;
-    int best_rank = 0;
-    for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
-        const auto level = levels[i];
-        if (!level || level->number <= 0 || level->number > max_level) {
-            continue;
+MultiDifficulty SelectMultiDifficulty(const DifficultySelection& selection,
+                                      const cv::Mat& image, const MultiSongLevels& levels) {
+    return std::visit([&](const auto& policy) -> MultiDifficulty {
+        using T = std::decay_t<decltype(policy)>;
+        if constexpr (std::is_same_v<T, FixedDifficulty>) {
+            return MultiDifficultyFor(policy.difficulty);
+        } else if constexpr (std::is_same_v<T, AutoDifficulty>) {
+            const auto statuses = FindMultiSongStatus(image);
+            QString status_str;
+            for (const auto status : statuses)
+                status_str += QString::number(static_cast<int>(status)) + " ";
+            spdlog::info("Find song status: {}", status_str.toStdString());
+            return SelectByStatus(statuses, policy.max_difficulty);
+        } else {
+            const auto index = SelectByLevel(levels, policy.level);
+            if (!index) {
+                spdlog::warn("No difficulty at or below level {}; using Hard", policy.level);
+                return MultiDifficultyFor(SongDifficulty::kHard);
+            }
+            const auto& selected = kMultiDifficulties[*index];
+            spdlog::info("Selected {} level {} (maximum {})", selected.Name().toStdString(),
+                         levels[*index]->ToString().toStdString(), policy.level);
+            return selected;
         }
-        const int rank = 2 * level->number + level->is_plus.value_or(false);
-        if (rank >= best_rank) {
-            best_rank = rank;
-            selected = static_cast<SongDifficulty>(i);
-        }
-    }
-    return selected;
-}
-
-SongDifficulty SelectMultiDifficulty(const cv::Mat& img,
-                                     SongDifficulty max_diff) {
-    std::vector<SongStatus> status = FindMultiSongStatus(img);
-    QString status_str = "";
-    for (const auto& s : status) {
-        status_str += QString::number(static_cast<int>(s)) + " ";
-    }
-    spdlog::info("Find song status: {}", status_str.toUtf8().constData());
-    int target = static_cast<int>(max_diff);
-    for (int i = target - 1; i >= 0; --i) {
-        if (status[i] < status[target]) {
-            target = i;
-        }
-    }
-    return static_cast<SongDifficulty>(target);
+    }, selection);
 }
 
 std::optional<SongDifficulty> FindSoloDifficulty(const cv::Mat& img) {

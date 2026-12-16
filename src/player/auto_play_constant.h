@@ -27,9 +27,12 @@ inline constexpr Milliseconds kSlideDuration{30};
 inline constexpr Milliseconds kTapDuration{30};
 inline constexpr Milliseconds kDisplayDelay{1000 / 60};
 
-inline const std::array<QString, static_cast<int>(SongDifficulty::Count)> kDifficultyStrs = {
-	"easy", "normal", "hard", "expert", "master", "append"
-};
+inline const QString& DifficultyName(SongDifficulty difficulty) {
+    static const std::array<QString, static_cast<int>(SongDifficulty::Count)> names = {
+        "easy", "normal", "hard", "expert", "master", "append"
+    };
+    return names.at(static_cast<std::size_t>(difficulty));
+}
 
 } // namespace psh
 

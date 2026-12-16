@@ -143,7 +143,7 @@ void AutoPlayer::MainLoop() {
                         const auto song_name_img = GetSongNameImg(
                             frame_.img, scene->GetArea(SceneItem::SongName));
                         const auto request = SusLoader::LoadSusByImg(
-                            song_name_img, kDifficultyStrs[static_cast<int>(*diff)]);
+                            song_name_img, DifficultyName(*diff));
                         // 没有倒计时，可等谱面加载完，避免退回 CV
                         if (mode_ == PlayMode::kSolo && request.valid()) {
                             while (running() &&
@@ -159,15 +159,15 @@ void AutoPlayer::MainLoop() {
                     // 用曲库的等级选难度，个别数字识别失败也不影响
                     MultiSongLevels levels{};
                     std::optional<SusLoader::SongInfo> song;
-                    if (pc_.max_level || pc_.sus_mode) {
+                    if (std::holds_alternative<MaxLevel>(pc_.difficulty) || pc_.sus_mode) {
                         const MultiSongLevels recognized = ReadMultiSongLevels(frame_.img);
                         std::string levels_str;
                         SusLoader::DifficultyLevels observed;
-                        for (std::size_t i = 0; i < kMultiDifficultyButtons.size(); ++i) {
-                            levels_str += fmt::format(" {}={}", kDifficultyStrs[i].toStdString(),
+                        for (std::size_t i = 0; i < kMultiDifficulties.size(); ++i) {
+                            levels_str += fmt::format(" {}={}", kMultiDifficulties[i].Name().toStdString(),
                                                       recognized[i] ? recognized[i]->ToString().toStdString() : "?");
                             if (recognized[i]) {
-                                observed.insert(kDifficultyStrs[i], *recognized[i]);
+                                observed.insert(kMultiDifficulties[i].Name(), *recognized[i]);
                             }
                         }
                         spdlog::info("Recognized levels:{}", levels_str);
@@ -175,6 +175,7 @@ void AutoPlayer::MainLoop() {
                             GetSongNameImg(frame_.img, scene->GetArea(SceneItem::SongName)),
                             observed);
                         levels = song ? LevelsFromMap(song->levels) : recognized;
+                        spdlog::info("Song levels from {}", song ? "song database" : "screen");
                         // Old caches only stored the numeric part. Use the screen suffix when available.
                         for (std::size_t i = 0; i < levels.size(); ++i) {
                             if (levels[i] && !levels[i]->is_plus.has_value() && recognized[i]) {
@@ -183,34 +184,13 @@ void AutoPlayer::MainLoop() {
                         }
                     }
 
-                    std::optional<SongDifficulty> selected = pc_.max_diff;
-                    if (pc_.max_level) {
-                        selected = SelectMultiDifficultyByLevel(levels, *pc_.max_level);
-                        if (!selected) {
-                            spdlog::warn("No difficulty at or below level {}; using Hard",
-                                         *pc_.max_level);
-                        }
-                    } else if (pc_.auto_select) {
-                        selected = SelectMultiDifficulty(frame_.img, pc_.max_diff);
-                    }
-                    if (selected && static_cast<std::size_t>(*selected) >= kMultiDifficultyButtons.size()) {
-                        spdlog::warn("No button for multiplayer difficulty {}; using Hard",
-                                     kDifficultyStrs[static_cast<std::size_t>(*selected)].toStdString());
-                        selected.reset();
-                    }
-
-                    const auto index = static_cast<std::size_t>(selected.value_or(SongDifficulty::kHard));
-                    if (pc_.max_level && selected) {
-                        spdlog::info("Selected {} level {} (maximum {}, levels from {})",
-                                     kDifficultyStrs[index].toStdString(), levels[index]->ToString().toStdString(),
-                                     *pc_.max_level, song ? "song database" : "screen");
-                    }
+                    const auto selected = SelectMultiDifficulty(pc_.difficulty, frame_.img, levels);
                     if (pc_.sus_mode) {
                         // Keep this round tied to its own request, even when it must use CV.
                         multi_sus_request_.emplace();
                         if (song) {
                             multi_sus_request_ =
-                                SusLoader::LoadSusBySong(*song, kDifficultyStrs[index]);
+                                SusLoader::LoadSusBySong(*song, selected.Name());
                         }
                     }
                     capture();
@@ -222,7 +202,7 @@ void AutoPlayer::MainLoop() {
                         continue;
                     }
                     if (running()) {
-                        touch_.TouchTap(scene->GetButton(kMultiDifficultyButtons[index]));
+                        touch_.TouchTap(scene->GetButton(selected.button));
                     }
                     const auto exit = WaitForSceneExit(
                         *scene, capture, run_flag_, interrupted, {}, 1s, 0, destinations);

@@ -28,6 +28,7 @@ set(HEADERS
 
         "src/player/auto_player.h" 
         "src/player/auto_play_constant.h" 
+        "src/player/difficulty_selection.h"
         "src/player/display_manager.h"
         "src/player/note_finder.h" 
         "src/player/note_sample.h" 

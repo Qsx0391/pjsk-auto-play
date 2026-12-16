@@ -33,7 +33,8 @@
 
 namespace {
 
-constexpr int kMultiMaxLevelModeIndex = 2;
+// Stable values used by existing multi/mode settings.
+enum MultiMode { Fixed = 0, Automatic = 1, ByLevel = 2 };
 constexpr int kDefaultMultiMaxLevel = 30;
 
 QSpinBox* CreateLoopCountSpin(QWidget* parent) {
@@ -190,9 +191,14 @@ void MainWindow::LoadSettings() {
     const int song_choice_index = multi_song_choice_combo_->findData(
         settings.value("multi/song_choice", GetSceneItemName(SceneItem::Random)));
     multi_song_choice_combo_->setCurrentIndex(song_choice_index >= 0 ? song_choice_index : 0);
-    multi_mode_combo_->setCurrentIndex(settings.value("multi/mode", 0).toInt());
-    multi_max_diff_combo_->setCurrentIndex(
-        settings.value("multi/max_diff", 4).toInt());
+    const int mode = settings.value("multi/mode", Fixed).toInt();
+    multi_mode_combo_->setCurrentIndex(mode >= Fixed && mode <= ByLevel ? mode : Fixed);
+    const int saved = settings.value("multi/max_diff", static_cast<int>(SongDifficulty::kMaster)).toInt();
+    // Older versions offered Append even though multiplayer has no Append button.
+    const auto fallback = mode == Automatic ? SongDifficulty::kMaster : SongDifficulty::kHard;
+    const int index = multi_max_diff_combo_->findData(saved);
+    multi_max_diff_combo_->setCurrentIndex(index >= 0 ? index
+        : multi_max_diff_combo_->findData(static_cast<int>(fallback)));
     multi_max_level_spin_->setValue(
         settings.value("multi/max_level", kDefaultMultiMaxLevel).toInt());
 }
@@ -215,7 +221,7 @@ void MainWindow::SaveSettings() {
 
     settings.setValue("multi/song_choice", multi_song_choice_combo_->currentData());
     settings.setValue("multi/mode", multi_mode_combo_->currentIndex());
-    settings.setValue("multi/max_diff", multi_max_diff_combo_->currentIndex());
+    settings.setValue("multi/max_diff", multi_max_diff_combo_->currentData());
     settings.setValue("multi/max_level", multi_max_level_spin_->value());
 }
 
@@ -328,15 +334,17 @@ void MainWindow::SetupUi() {
     multi_mode_combo_ = new NoWheelWidget<QComboBox>(this);
     multi_mode_combo_->addItems({"固定难度", "自动选择", "按最大等级"});
     multi_max_diff_combo_ = new NoWheelWidget<QComboBox>(this);
-    multi_max_diff_combo_->addItems(
-        {"Easy", "Normal", "Hard", "Expert", "Master", "Append"});
-    multi_max_diff_combo_->setCurrentIndex(2);
+    for (const auto& entry : kMultiDifficulties) {
+        QString label = entry.Name();
+        label[0] = label.at(0).toUpper();
+        multi_max_diff_combo_->addItem(label, static_cast<int>(entry.difficulty));
+    }
     multi_max_level_spin_ = new NoWheelWidget<QSpinBox>(this);
     multi_max_level_spin_->setRange(1, 99);
     multi_max_level_spin_->setValue(kDefaultMultiMaxLevel);
 
     addLabelAndCombo(multi_layout, "难度选择：", multi_mode_combo_);
-    auto* limit_label = new QLabel("最大难度：", this);
+    auto* limit_label = new QLabel("指定难度：", this);
     auto* limit_inputs = new QStackedWidget(this);
     limit_inputs->addWidget(multi_max_diff_combo_);
     limit_inputs->addWidget(multi_max_level_spin_);
@@ -344,8 +352,8 @@ void MainWindow::SetupUi() {
     multi_layout->addWidget(limit_inputs, 1);
     connect(multi_mode_combo_, &QComboBox::currentIndexChanged, this,
             [this, limit_label, limit_inputs](int index) {
-                const bool by_level = index == kMultiMaxLevelModeIndex;
-                limit_label->setText(by_level ? "最大等级：" : "最大难度：");
+                const bool by_level = index == ByLevel;
+                limit_label->setText(by_level ? "最大等级：" : index == Fixed ? "指定难度：" : "最大难度：");
                 limit_inputs->setCurrentWidget(by_level
                     ? static_cast<QWidget*>(multi_max_level_spin_)
                     : multi_max_diff_combo_);
@@ -556,18 +564,11 @@ PlayConfig MainWindow::GetPlayConfig() const {
         multi_song_choice_combo_->currentData().toString() == GetSceneItemName(SceneItem::Choose)
             ? SceneItem::Choose
             : SceneItem::Random;
-    pc.auto_select = multi_mode_combo_->currentIndex() == 1;
-    if (multi_mode_combo_->currentIndex() == kMultiMaxLevelModeIndex) {
-        pc.max_level = multi_max_level_spin_->value();
-    }
-
-    switch (multi_max_diff_combo_->currentIndex()) {
-        case 0: pc.max_diff = SongDifficulty::kEasy; break;
-        case 1: pc.max_diff = SongDifficulty::kNormal; break;
-        case 2: pc.max_diff = SongDifficulty::kHard; break;
-        case 3: pc.max_diff = SongDifficulty::kExpert; break;
-        case 4: pc.max_diff = SongDifficulty::kMaster; break;
-        case 5: pc.max_diff = SongDifficulty::kAppend; break;
+    const auto difficulty = static_cast<SongDifficulty>(multi_max_diff_combo_->currentData().toInt());
+    switch (multi_mode_combo_->currentIndex()) {
+        case Fixed: pc.difficulty = FixedDifficulty{difficulty}; break;
+        case Automatic: pc.difficulty = AutoDifficulty{difficulty}; break;
+        case ByLevel: pc.difficulty = MaxLevel{multi_max_level_spin_->value()}; break;
     }
 
     return pc;

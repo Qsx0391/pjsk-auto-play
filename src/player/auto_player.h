@@ -21,6 +21,7 @@
 #include "scene/scenes.h"
 #include "sus/sus_loader.h"
 #include "player/auto_play_constant.h"
+#include "player/difficulty_selection.h"
 #include "player/note_sample.h"
 
 namespace psh {
@@ -30,11 +31,9 @@ struct PlayConfig {
     Milliseconds cv_hit_delay{-50};
     Milliseconds sus_hit_delay{-50};
     double speed_factor = 11.0;
-    SongDifficulty max_diff = SongDifficulty::kHard;
+    DifficultySelection difficulty = FixedDifficulty{SongDifficulty::kHard};
     bool sus_mode = false;
     bool auto_hit_delay = false;
-    bool auto_select = false;
-    std::optional<int> max_level;
     int loop_count = 0;
     SceneItem multi_song_choice_button = SceneItem::Random;
 };
