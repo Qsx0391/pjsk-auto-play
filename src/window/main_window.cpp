@@ -545,7 +545,6 @@ void MainWindow::OnImgShowChanged(bool checked) {
 
 PlayConfig MainWindow::GetPlayConfig() const {
     PlayConfig pc{};
-    pc.hold_cnt = 6;
     pc.check_loop_delay = Milliseconds{1000} / sample_freq_spin_->value();
     pc.cv_hit_delay = Milliseconds{cv_hit_delay_spin_->value()};
     pc.sus_hit_delay = Milliseconds{sus_hit_delay_spin_->value()};

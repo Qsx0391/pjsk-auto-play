@@ -5,6 +5,97 @@
 
 namespace psh {
 
+namespace {
+using namespace std::chrono_literals;
+constexpr Milliseconds kCvSlideDelay{-20};
+constexpr Milliseconds kCvHoldEndDelay{-60};
+constexpr Milliseconds kMaxExtension{200};
+
+bool NeedsRelease(const Note& note) {
+    return !note.is_friction && note.IsHoldEnd();
+}
+} // namespace
+
+Milliseconds CvTouchPlanner::PressLead(Milliseconds hit_delay) {
+    return std::max(Milliseconds{0}, -hit_delay - kCvSlideDelay - kCvHoldEndDelay);
+}
+
+std::vector<CvTouch> CvTouchPlanner::Update(const std::vector<Note>& notes,
+                                            Milliseconds hit_delay, TimePoint now,
+                                            Milliseconds poll_interval) {
+    const auto elapsed = now - base_time_;
+    for (const auto& note : notes) {
+        // Persistent contacts already cover passive friction notes.
+        if (note.is_friction && !note.is_slide) continue;
+        const auto hit = note.hit_time - base_time_ + hit_delay;
+        const auto action = hit + kCvSlideDelay;
+        CvTouch touch{action, action, note.hit_pos, note.is_slide};
+        if (NeedsRelease(note)) {
+            touch.down = (note.is_slide ? hit : action) + kCvHoldEndDelay;
+        } else if (!note.is_slide) {
+            touch.finish += kTapDuration;
+        }
+        pending_.push_back({note, touch});
+    }
+
+    // Gold arrows can resolve later than a following note. Keep uncommitted
+    // contacts across frames, reserving the normal tail preparation time
+    // (80 ms) or two polling intervals for a slow capture loop.
+    const auto cutoff = elapsed + std::max(PressLead(Milliseconds{0}), 2 * poll_interval);
+    std::stable_sort(pending_.begin(), pending_.end(), [](const Pending& a, const Pending& b) {
+        return a.note.hit_time < b.note.hit_time;
+    });
+    std::vector<CvTouch> ready;
+    std::vector<bool> used(pending_.size());
+    for (size_t i = 0; i < pending_.size(); ++i) {
+        const auto& tail = pending_[i];
+        if (!NeedsRelease(tail.note)) continue;
+        for (size_t j = i; j > 0;) {
+            const auto& prev = pending_[--j];
+            const auto gap = tail.note.hit_time - prev.note.hit_time;
+            if (gap > kMaxExtension) break;
+            const auto down = std::max(elapsed, prev.touch.down);
+            if (used[j] || prev.note.IsHoldEnd() || prev.note.is_slide ||
+                gap < kTapDuration || tail.touch.finish - down < kTapDuration)
+                continue;
+
+            // Use a stationary contact inside both bars. A narrow intersection
+            // at a lane edge is unreliable under perspective/rounding errors.
+            const int left = std::max(prev.touch.pos.x - prev.note.hit_width / 2,
+                                      tail.touch.pos.x - tail.note.hit_width / 2);
+            const int right = std::min(prev.touch.pos.x + prev.note.hit_width / 2,
+                                       tail.touch.pos.x + tail.note.hit_width / 2);
+            if (right - left < NoteFinder::kMinNoteWidth / 2) continue;
+            if (std::min(prev.touch.down, tail.touch.down) > cutoff) break;
+            ready.push_back({down, tail.touch.finish,
+                             {(left + right) / 2, tail.touch.pos.y}, tail.touch.slide});
+            used[j] = used[i] = true;
+            break;
+        }
+    }
+
+    size_t kept = 0;
+    for (size_t i = 0; i < pending_.size(); ++i) {
+        if (used[i]) continue;
+        auto touch = pending_[i].touch;
+        const bool standalone_flick = touch.slide && !NeedsRelease(pending_[i].note);
+        if (!standalone_flick && touch.down > cutoff) {
+            pending_[kept++] = pending_[i];
+            continue;
+        }
+        // Preserve the original standalone gesture when no contact can reach
+        // the tail, including the minimum duration for a late tap.
+        if (touch.down < elapsed) {
+            touch.finish = touch.slide ? std::max(elapsed, touch.finish)
+                                       : touch.finish + (elapsed - touch.down);
+            touch.down = elapsed;
+        }
+        ready.push_back(touch);
+    }
+    pending_.resize(kept);
+    return ready;
+}
+
 std::vector<Note> NoteTracker::Update(
     TimePoint frame_time,
     const std::vector<std::pair<NoteColor, std::vector<Note>>>& observations,

@@ -25,8 +25,6 @@ using namespace std::chrono_literals;
 constexpr int kSlideMoveDY = -200;
 constexpr Milliseconds kMinLoopWaitTime{1};
 constexpr Milliseconds kMainLoopDelay{200};
-constexpr Milliseconds kCvSlideDelay{-20};
-constexpr Milliseconds kCvHoldDelay{-60};
 const cv::Vec3b kAliveColor = cv::Vec3b{153, 255, 136};
 const cv::Vec3b kDeadColor  = cv::Vec3b{ 76,  50,  50};
 
@@ -187,48 +185,15 @@ using namespace std::chrono_literals;
 
 void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
                                 HorizontalSegment hit_line) const {
-    int n = pc_.hold_cnt;
-    auto hold_ranges = hit_line.Split(n);
-    for (int i = 0; i < n; ++i) {
-        cv::Point pos = hold_ranges[i].PosOf(0.5);
+    constexpr int kContactCount = 4;
+    for (int i = 0; i < kContactCount; ++i) {
+        // Four contacts at lanes 1.5, 4.5, 7.5 and 10.5 leave half a lane
+        // of margin for a one-lane hold with 1.5 lanes of edge tolerance.
+        const int x = cvRound(hit_line.length * (i + 0.5) / kContactCount);
+        const auto pos = hit_line.pos + cv::Point{x, 0};
         TouchTaskStream task_stream;
         task_stream.AddTask(0ms, TouchAction::Down, pos);
         executor.Execute(std::move(task_stream));
-    }
-}
-
-void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
-                              Milliseconds hit_delay, TimePoint base_time) const {
-    // The six persistent contacts already cover passive friction notes.
-    if (note.is_friction && !note.is_slide) return;
-    // Persistent contacts also cover the hold before a friction flick.
-    const bool is_hold_end = !note.is_friction && note.IsHoldEnd();
-    const auto now = Now();
-    const auto hit_time = note.hit_time + hit_delay;
-    if (is_hold_end && note.is_slide) {
-        const auto flick_time = std::max(hit_time + kCvSlideDelay, now);
-        const auto press_time = std::max(std::min(hit_time + kCvHoldDelay, flick_time), now);
-        TouchTaskStream task_stream;
-        task_stream.AddTask(press_time - base_time, TouchAction::Down, note.hit_pos);
-        task_stream.AddSlide(flick_time - base_time, note.hit_pos,
-                             note.hit_pos + cv::Point{0, kSlideMoveDY},
-                             kSlideDuration, kTouchSampleInterval, 1.0, 1.0,
-                             false, true);
-        executor.Execute(std::move(task_stream));
-        return;
-    }
-    const auto earliest = now - (is_hold_end ? kCvHoldDelay : 0ms);
-    const auto hit_offset =
-        std::max(hit_time + kCvSlideDelay, earliest) - base_time;
-    if (note.is_slide) {
-        executor.TouchSlide(hit_offset, note.hit_pos,
-                            note.hit_pos + cv::Point{0, kSlideMoveDY},
-                            kSlideDuration, kTouchSampleInterval, 1.0, 1.0);
-    } else if (is_hold_end) {
-        executor.TouchTap(hit_offset + kCvHoldDelay, note.hit_pos,
-                          -kCvHoldDelay);
-    } else {
-        executor.TouchTap(hit_offset, note.hit_pos, kTapDuration);
     }
 }
 
@@ -253,6 +218,7 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
         StartHoldTouch(executor, finder.GetHitLine());
 
         NoteTracker tracker(finder.GetNoteEntryY());
+        CvTouchPlanner planner(base_time);
         const auto judgment_point = pc_.auto_hit_delay
             ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
         HitDelayCalibration calibration("CV", pc_.cv_hit_delay, judgment_point);
@@ -270,10 +236,18 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
                 const Milliseconds hit_delay = pc_.auto_hit_delay
                     ? calibration.Update(frame_) : pc_.cv_hit_delay;
                 auto found = finder.FindAllNotes(frame_);
-                const auto press_lead = std::max(0ms, -hit_delay - kCvSlideDelay - kCvHoldDelay);
-                for (const auto& note : tracker.Update(frame_.capture_time, found,
-                                                       pc_.check_loop_delay, press_lead)) {
-                    ExecuteTouch(executor, note, hit_delay, base_time);
+                const auto notes = tracker.Update(frame_.capture_time, found, pc_.check_loop_delay,
+                                                  CvTouchPlanner::PressLead(hit_delay));
+                for (const auto& touch : planner.Update(notes, hit_delay, Now(), pc_.check_loop_delay)) {
+                    TouchTaskStream stream;
+                    stream.AddTask(touch.down, TouchAction::Down, touch.pos);
+                    if (touch.slide) {
+                        stream.AddSlide(touch.finish, touch.pos, touch.pos + cv::Point{0, kSlideMoveDY},
+                                        kSlideDuration, kTouchSampleInterval, 1.0, 1.0, false, true);
+                    } else {
+                        stream.AddTask(touch.finish, TouchAction::Up, {});
+                    }
+                    executor.Execute(std::move(stream));
                 }
                 check_time = now +
                     (DisplayManager::UpdateDisplay(frame_.img, touch_, found)

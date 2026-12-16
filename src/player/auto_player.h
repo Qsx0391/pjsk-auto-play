@@ -26,7 +26,6 @@
 namespace psh {
 
 struct PlayConfig {
-    int hold_cnt = 6;
     Milliseconds check_loop_delay = kDisplayDelay;
     Milliseconds cv_hit_delay{-50};
     Milliseconds sus_hit_delay{-50};
@@ -65,8 +64,6 @@ private:
     void SusPlayLoop(const SusLoader::SusResult& song, const Scene& scene);
 
     void StartHoldTouch(TouchExecutor &executor, HorizontalSegment hit_line) const;
-    void ExecuteTouch(TouchExecutor &executor, const Note &note,
-                      Milliseconds hit_delay, TimePoint base_time) const;
 
     void UpdateFrame();
 

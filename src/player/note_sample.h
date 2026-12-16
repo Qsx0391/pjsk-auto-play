@@ -9,6 +9,30 @@
 
 namespace psh {
 
+// Offsets from the playback clock. finish is the release or start of a flick.
+struct CvTouch {
+    Milliseconds down;
+    Milliseconds finish;
+    cv::Point pos;
+    bool slide;
+};
+
+class CvTouchPlanner {
+public:
+    explicit CvTouchPlanner(TimePoint base_time) : base_time_(base_time) {}
+    static Milliseconds PressLead(Milliseconds hit_delay);
+    std::vector<CvTouch> Update(const std::vector<Note>& notes, Milliseconds hit_delay,
+                                TimePoint now, Milliseconds poll_interval);
+
+private:
+    struct Pending {
+        Note note;
+        CvTouch touch;
+    };
+    TimePoint base_time_;
+    std::vector<Pending> pending_;
+};
+
 class NoteTracker {
 public:
     explicit NoteTracker(int entry_lower_y) : entry_lower_y_(entry_lower_y) {}
