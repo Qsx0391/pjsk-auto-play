@@ -16,13 +16,13 @@
 #include <QSaveFile>
 #include <QByteArray>
 #include <QNetworkAccessManager>
+#include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QEventLoop>
 #include <chrono>
 
 #include <QDateTime>
-#include <QTimer>
 
 #include <MikuMikuWorld/SusParser.h>
 
@@ -31,6 +31,23 @@
 #include "ocr/ocr_utils.h"
 
 namespace psh {
+
+namespace {
+
+bool LevelsMatch(const SusLoader::SongInfo& song,
+                 const SusLoader::DifficultyLevels& observed_levels) {
+    for (auto it = observed_levels.constBegin(); it != observed_levels.constEnd(); ++it) {
+        const int expected = song.levels.value(it.key());
+        if (expected != it.value()) {
+            spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
+                         song.title.toStdString(), it.key().toStdString(), expected, it.value());
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 SusLoader::SusLoader() : QObject(nullptr) {}
 
@@ -87,7 +104,7 @@ std::optional<SusLoader::SongInfo> SusLoader::IdentifySong(
         spdlog::error("SusLoader: OCR failed to extract song name");
         return std::nullopt;
     }
-    return Instance().FindSong(song_name, false, observed_levels);
+    return Instance().FindSong(song_name, {}, false, observed_levels);
 }
 
 std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusBySong(
@@ -153,6 +170,8 @@ void SusLoader::GetSongs(bool force_refresh) {
         return;
     }
 
+    // 避免同时刷新时旧数据覆盖新数据
+    std::lock_guard refresh_lock(refresh_mutex_);
     auto fetched = FetchSongsFromRemote();
     if (fetched.empty()) {
         spdlog::warn("SusLoader: failed to refresh songs cache");
@@ -273,10 +292,18 @@ void SusLoader::SaveSongsCache() {
 
 std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
     std::vector<SongInfo> result;
+    // 找歌会等待刷新，没响应要尽快放弃
+    constexpr auto kTimeout = std::chrono::seconds{3};
+    const QString http_cache_dir =
+        QFileInfo(SongsCacheFilePath()).dir().filePath(QStringLiteral("http"));
     const QByteArray musics_data = FetchUrlWithRetry(
-        QUrl(kSekaiViewerDb + QStringLiteral("/musics.json")));
+        QUrl(kSekaiViewerDb + QStringLiteral("/musics.json")), kTimeout, http_cache_dir);
+    if (musics_data.isEmpty()) {
+        return result;
+    }
     const QByteArray diffs_data = FetchUrlWithRetry(
-        QUrl(kSekaiViewerDb + QStringLiteral("/musicDifficulties.json")));
+        QUrl(kSekaiViewerDb + QStringLiteral("/musicDifficulties.json")), kTimeout,
+        http_cache_dir);
 
     QJsonParseError err{};
     const QJsonDocument musics_doc = QJsonDocument::fromJson(musics_data, &err);
@@ -471,7 +498,7 @@ std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
 std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
     const QString& song_name, const QString& difficulty, bool force_download,
     bool exact_match) {
-    const auto selected = FindSong(song_name, exact_match, {});
+    const auto selected = FindSong(song_name, difficulty, exact_match, {});
     if (!selected) {
         return nullptr;
     }
@@ -479,9 +506,24 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
 }
 
 std::optional<SusLoader::SongInfo> SusLoader::FindSong(
-    const QString& song_name, bool exact_match, const DifficultyLevels& observed_levels) {
+    const QString& song_name, const QString& difficulty, bool exact_match,
+    const DifficultyLevels& observed_levels) {
     // 搜索歌曲
     auto matches = SearchSongByName(song_name, exact_match);
+    const auto is_confirmed = [&] {
+        if (matches.empty()) return false;
+        const auto& [song, sim] = matches.front();
+        if (!observed_levels.isEmpty()) return LevelsMatch(song, observed_levels);
+        const auto& diffs = song.difficulties;
+        return sim == 1.0 && (difficulty.isEmpty() ||
+                              std::find(diffs.begin(), diffs.end(), difficulty) != diffs.end());
+    };
+    // 可能是新歌、追加难度或等级改动
+    if (!is_confirmed()) {
+        spdlog::info("SusLoader: song not confirmed, refreshing songs cache");
+        GetSongs(true);
+        matches = SearchSongByName(song_name, exact_match);
+    }
     if (!exact_match) {
         emit MatchesUpdated(matches);
     }
@@ -494,20 +536,10 @@ std::optional<SusLoader::SongInfo> SusLoader::FindSong(
     spdlog::info("SusLoader: selected song: {} (id={}, sim={:.2f})",
                  selected.title.toUtf8().constData(), selected.id, sim);
 
-    for (auto it = observed_levels.constBegin(); it != observed_levels.constEnd(); ++it) {
-        const int expected = selected.levels.value(it.key());
-        if (expected <= 0) {
-            spdlog::warn("SusLoader: missing {} play level for {}; refresh the songs cache",
-                         it.key().toStdString(), selected.title.toStdString());
-            return std::nullopt;
-        }
-        if (expected != it.value()) {
-            spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
-                         selected.title.toStdString(), it.key().toStdString(), expected, it.value());
-            return std::nullopt;
-        }
-    }
     if (!observed_levels.isEmpty()) {
+        if (!LevelsMatch(selected, observed_levels)) {
+            return std::nullopt;
+        }
         spdlog::info("SusLoader: verified {} against {} multiplayer levels",
                      selected.title.toStdString(), observed_levels.size());
     }
@@ -592,10 +624,22 @@ QString SusLoader::MakeSafeFileName(const QString& base) const {
     return sanitized;
 }
 
-QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url) const {
+QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url, std::chrono::milliseconds timeout,
+                                        const QString& http_cache_dir) const {
     spdlog::info("SusLoader: fetching url: {}",
                  initial_url.toString().toUtf8().constData());
     QNetworkAccessManager mgr;
+    if (!http_cache_dir.isEmpty()) {
+        auto* cache = new QNetworkDiskCache(&mgr);
+        cache->setCacheDirectory(http_cache_dir);
+        // 让缓存过期，强制向服务器确认有没有更新
+        auto meta = cache->metaData(initial_url);
+        if (meta.isValid()) {
+            meta.setExpirationDate(QDateTime::fromSecsSinceEpoch(0));
+            cache->updateMetaData(meta);
+        }
+        mgr.setCache(cache);
+    }
     QEventLoop loop;
     QObject::connect(&mgr, &QNetworkAccessManager::finished, &loop,
                      &QEventLoop::quit);
@@ -607,23 +651,15 @@ QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url) const {
     int last_qnet_error = 0;
     for (int attempt = 1; attempt <= max_attempts; ++attempt) {
         QNetworkRequest req(url);
+        // storage.sekai.best 要求 UA 以 Mozilla/5.0 开头且带 Accept（Qt 默认不发送），否则返回 403
         req.setHeader(QNetworkRequest::UserAgentHeader,
-                      QStringLiteral("pjsk-auto-play/1.0"));
+                      QStringLiteral("Mozilla/5.0 pjsk-auto-play/1.0"));
+        req.setRawHeader("Accept", "*/*");
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setTransferTimeout(timeout);
         QNetworkReply* reply = mgr.get(req);
-        QTimer timer;
-        timer.setSingleShot(true);
-        bool timed_out = false;
-        QObject::connect(&timer, &QTimer::timeout, [&]() {
-            if (reply && reply->isRunning()) {
-                timed_out = true;
-                reply->abort();
-            }
-        });
-        timer.start(std::chrono::seconds{10});
         loop.exec();
-        timer.stop();
         const QVariant http_status_var =
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
         last_http_status =
@@ -635,7 +671,7 @@ QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url) const {
             reply->deleteLater();
             break;
         }
-        if (timed_out) {
+        if (reply->error() == QNetworkReply::TimeoutError) {
             spdlog::warn("SusLoader: request timeout (attempt {}/{}): "
                          "http_status={}",
                          attempt, max_attempts, last_http_status);

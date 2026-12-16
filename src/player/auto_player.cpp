@@ -142,7 +142,14 @@ void AutoPlayer::MainLoop() {
                         }
                         const auto song_name_img = GetSongNameImg(
                             frame_.img, scene->GetArea(SceneItem::SongName));
-                        SusLoader::LoadSusByImg(song_name_img, kDifficultyStrs[static_cast<int>(*diff)]);
+                        const auto request = SusLoader::LoadSusByImg(
+                            song_name_img, kDifficultyStrs[static_cast<int>(*diff)]);
+                        // 没有倒计时，可等谱面加载完，避免退回 CV
+                        if (mode_ == PlayMode::kSolo && request.valid()) {
+                            while (running() &&
+                                   request.wait_for(25ms) != std::future_status::ready) {
+                            }
+                        }
                     }
                     if (mode_ == PlayMode::kSolo) {
                         button = SceneItem::Confirm;
