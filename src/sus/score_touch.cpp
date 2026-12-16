@@ -473,7 +473,7 @@ Milliseconds AccumulateTicks(int tick, int beat_ticks, const std::vector<MMW::Te
 
 NoteTouch NoteToTouch(const MMW::Note &note, int id, const MMW::Score &score) {
     NoteTouch ret;
-    ret.offset = AccumulateTicks(note.tick, 480, score.tempoChanges);
+    ret.offset = SusTickOffset(score, note.tick);
     ret.tick = note.tick;
     ret.lane = note.lane + note.width / 2.0;
     ret.friction = note.friction;
@@ -573,6 +573,10 @@ void MergeGuideFriction(const HoldPath& guide,
 } // namespace
 
 namespace psh {
+
+Milliseconds SusTickOffset(const MMW::Score& score, int tick) {
+    return AccumulateTicks(tick, 480, score.tempoChanges);
+}
 
 MMW::Score ConvertSusToScore(const MMW::SUS& sus) {
     // MikuMikuWorld advances global note and skill IDs during conversion.

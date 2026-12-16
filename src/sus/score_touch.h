@@ -65,6 +65,7 @@ struct ScoreTouch {
 
 MikuMikuWorld::Score ConvertSusToScore(const MikuMikuWorld::SUS& sus);
 ScoreTouch ScoreToTouch(const MikuMikuWorld::Score& score);
+Milliseconds SusTickOffset(const MikuMikuWorld::Score& score, int tick);
 std::chrono::duration<double, std::milli> EstimateSusHitDelay(
     const MikuMikuWorld::Score& score, int note_tick, Milliseconds nominal_delay);
 

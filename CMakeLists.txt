@@ -45,6 +45,7 @@ set(HEADERS
 
         "src/sus/hold_trajectory.h"
         "src/sus/score_touch.h"
+        "src/sus/visual_sync.h"
         "src/sus/score_preview.h"
         "src/sus/sus_loader.h"
 
@@ -82,6 +83,7 @@ set(SOURCES
         
         "src/sus/hold_trajectory.cpp"
         "src/sus/score_touch.cpp"
+        "src/sus/visual_sync.cpp"
         "src/sus/score_preview.cpp"
         "src/sus/sus_loader.cpp"
 
@@ -95,6 +97,15 @@ set(SOURCES
         "src/main.cpp"
 )
 add_subdirectory(depends/MikuMikuWorld)
+
+add_executable(sus_sync_test EXCLUDE_FROM_ALL
+        tests/sus_sync_test.cpp
+        src/sus/visual_sync.cpp
+        src/sus/score_touch.cpp
+        src/sus/hold_trajectory.cpp
+)
+target_include_directories(sus_sync_test PRIVATE src)
+target_link_libraries(sus_sync_test PRIVATE Qt6::Core ${OpenCV_LIBS} MikuMikuWorld)
 
 add_executable(${PROJECT_NAME}
         ${HEADERS}

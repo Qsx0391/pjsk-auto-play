@@ -14,6 +14,7 @@
 #include "player/display_manager.h"
 #include "player/note_finder.h"
 #include "sus/score_touch.h"
+#include "sus/visual_sync.h"
 #include "touch/touch_log.h"
 
 namespace MMW = MikuMikuWorld;
@@ -45,7 +46,8 @@ public:
     HitDelayCalibration(const char* mode, Milliseconds base_delay, cv::Point judgment_point)
         : mode_(mode), base_delay_(base_delay), judgment_point_(judgment_point) {}
 
-    Milliseconds Update(const Frame& frame) {
+    Milliseconds Update(const Frame& frame, bool allow_correction = true) {
+        if (!allow_correction) streak_ = 0;
         const Judgment judgment = ReadJudgment(frame.img);
         if (judgment == Judgment::None) {
             // Require two clear frames to rearm the same color.
@@ -57,7 +59,7 @@ public:
             clear_frames_ = 0;
             if (judgment != visible_judgment_) {
                 visible_judgment_ = judgment;
-                ObserveJudgment(judgment, frame.capture_time);
+                if (allow_correction) ObserveJudgment(judgment, frame.capture_time);
             }
         }
         return base_delay_ + correction_;
@@ -283,61 +285,48 @@ void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
 
         FillExecutorByScoreTouch(executor, score_touch, hit_line);
 
-        // Synchronize to a chart judgment, independently of early auxiliary presses.
-        const JudgmentRequirement* first_note = nullptr;
-        for (const auto& req : score_touch.requirements) {
-            if (req.tick >= 0 && (!first_note || req.tick < first_note->tick)) first_note = &req;
-        }
-        if (!first_note || score_touch.contacts.empty()) {
+        if (score_touch.requirements.empty() || score_touch.contacts.empty()) {
             spdlog::warn("No playable judgment in the score");
             return;
         }
+        SusVisualSync sync(score, hit_line);
         const auto earliest_press = score_touch.contacts.front().events.front().offset;
-
+        const auto interval = std::min(pc_.check_loop_delay, hit_delay::kSusSampleInterval);
+        const auto fallback_lead = std::max(50ms, 4 * interval - pc_.sus_hit_delay);
+        const int bottom = hit_line.pos.y - cvRound(scene.GetArea(SceneItem::Track).src_pts[0].y);
         UpdateFrame();
-        cv::Mat track_img = finder.GetTrackImg(frame_.img);
-
-        TimePoint start_time;
-        // 提前足够量探测首个 note，避免 SetBaseTime/Start 时已经晚于首个键
-        const auto press_lead = first_note->offset - earliest_press;
-        const auto max_delay = std::max(0ms, press_lead - pc_.sus_hit_delay) +
-                               pc_.check_loop_delay * 4;
-        while (true) {
-            if (!run_flag_.load(std::memory_order_acquire)) {
-                return;
+        const auto background = finder.GetTrackImg(frame_.img);
+        while (!sync.Origin()) {
+            if (!run_flag_.load(std::memory_order_acquire)) return;
+            UpdateFrame();
+            auto found = finder.FindAllNotes(frame_);
+            if (const auto sample = sync.Observe(frame_.capture_time, found)) {
+                spdlog::info("SUS visual start tick={}, first press in {} ms", sample->tick,
+                             (sample->origin + earliest_press + pc_.sus_hit_delay - Now()).count());
+                break;
             }
 
-            UpdateFrame();
-            cv::Mat cur_track = finder.GetTrackImg(frame_.img);
+            // Last chance for an unrecognised first key or a ribbon without a head.
             cv::Mat diff, gray, mask;
-            cv::absdiff(track_img, cur_track, diff);
+            cv::absdiff(background, finder.GetTrackImg(frame_.img), diff);
             cv::cvtColor(diff, gray, cv::COLOR_BGR2GRAY);
             cv::threshold(gray, mask, 20, 255, cv::THRESH_BINARY);
-
-            int max_y = -1;
-            for (int y = mask.rows - 1; y >= 0; --y) {
-                const uchar* row = mask.ptr<uchar>(y);
-                if (cv::countNonZero(
-                        cv::Mat(1, mask.cols, CV_8UC1, (void*)row))) {
-                    max_y = y;
-                    break;
-                }
+            Milliseconds nominal{};
+            for (int y = std::min(bottom, mask.rows) - 1; y >= 0; --y) {
+                if (cv::countNonZero(mask.row(y)) < 3) continue;
+                nominal = finder.EstimateHitTimeFromTrackRow(y);
+                break;
             }
-
-            if (max_y != -1) {
-                const auto delay = EstimateSusHitDelay(
-                    score, first_note->tick, finder.EstimateHitTimeFromTrackRow(max_y));
-                if (delay <= max_delay) {
-                    start_time = frame_.capture_time + std::chrono::round<Milliseconds>(delay);
-                    break;
-                }
+            if (sync.TryTrackStart(frame_.capture_time, nominal, earliest_press, fallback_lead)) {
+                spdlog::info("SUS track edge fallback, first press in {} ms",
+                             (*sync.Origin() + earliest_press + pc_.sus_hit_delay - Now()).count());
+                break;
             }
-
-            DisplayManager::UpdateDisplay(frame_.img, touch_, {});
-            InterruptibleWait(run_flag_, pc_.check_loop_delay);
+            DisplayManager::UpdateDisplay(frame_.img, touch_, found);
+            InterruptibleWait(run_flag_, interval);
         }
 
-        const auto chart_start_time = start_time - first_note->offset;
+        const auto chart_start_time = *sync.Origin();
         touch_log.Start(executor, chart_start_time, hit_line,
                         (song.title + ' ' + song.difficulty).trimmed(), TouchLogChartId(score));
         executor.SetBaseTime(chart_start_time + pc_.sus_hit_delay);
@@ -349,25 +338,33 @@ void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
             ? scene.GetPoint(SceneItem::HitJudgment) : cv::Point{-1, -1};
         HitDelayCalibration calibration("SUS", pc_.sus_hit_delay, judgment_point);
         auto applied_delay = pc_.sus_hit_delay;
+        TimePoint resume_judgments{};
         while (run_flag_.load(std::memory_order_acquire)) {
             UpdateFrame();
             if (!stop_checker.Check(frame_)) {
                 return;
             }
+            SusVisualSync::Observations found;
             if (pc_.auto_hit_delay) {
-                const auto delay = calibration.Update(frame_);
+                found = finder.FindAllNotes(frame_);
+                const auto previous = sync.Correction();
+                if (const auto sample = sync.Observe(frame_.capture_time, found)) {
+                    spdlog::debug("SUS tick={} visual offset={:+d} ms correction={:+d} ms",
+                                  sample->tick, sample->residual.count(), sync.Correction().count());
+                }
+                // Don't also count judgments caused by a drift we just corrected.
+                if (sync.Correction() != previous) resume_judgments = frame_.capture_time + 500ms;
+                const auto input = calibration.Update(frame_, frame_.capture_time >= resume_judgments);
+                const auto delay = input + sync.Correction();
                 if (delay != applied_delay) {
+                    spdlog::info("SUS clock: visual={:+d} ms input={:+d} ms total={:+d} ms",
+                                 sync.Correction().count(), input.count(), delay.count());
                     executor.SetBaseTime(chart_start_time + delay);
                     applied_delay = delay;
                 }
             }
-            auto wait =
-                DisplayManager::UpdateDisplay(frame_.img, touch_, {})
-                    ? kDisplayDelay
-                    : kMainLoopDelay;
-            if (pc_.auto_hit_delay) {
-                wait = std::min(wait, hit_delay::kSusSampleInterval);
-            }
+            const bool display = DisplayManager::UpdateDisplay(frame_.img, touch_, found);
+            const auto wait = pc_.auto_hit_delay ? interval : (display ? kDisplayDelay : kMainLoopDelay);
             InterruptibleWait(run_flag_, wait);
         }
     } catch (const std::exception& e) {
