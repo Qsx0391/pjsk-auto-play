@@ -181,6 +181,8 @@ void MainWindow::LoadSettings() {
         settings.value("play/auto_sus_hit_delay", pc.auto_hit_delay).toBool();
     auto_hit_delay_checkbox_->setChecked(
         settings.value("play/auto_hit_delay", legacy_auto_hit_delay).toBool());
+    touch_log_checkbox_->setChecked(
+        settings.value("play/record_touch_log", pc.record_touch_log).toBool());
     const double saved_speed = settings.value("play/speed_factor", pc.speed_factor).toDouble();
     speed_factor_spin_->setValue(saved_speed >= kMinNoteSpeed && saved_speed <= kMaxNoteSpeed
                                      ? saved_speed : pc.speed_factor);
@@ -215,6 +217,7 @@ void MainWindow::SaveSettings() {
     settings.setValue("play/speed_factor", speed_factor_spin_->value());
     settings.setValue("play/sus_mode", sus_mode_checkbox_->isChecked());
     settings.setValue("play/auto_hit_delay", auto_hit_delay_checkbox_->isChecked());
+    settings.setValue("play/record_touch_log", touch_log_checkbox_->isChecked());
     settings.setValue("play/mode", play_mode_combo_->currentIndex());
     settings.setValue("play/loop_count", play_loop_count_spin_->value());
     settings.setValue("story/loop_count", story_loop_count_spin_->value());
@@ -308,6 +311,10 @@ void MainWindow::SetupUi() {
     config_checkbox_layout->addWidget(auto_hit_delay_checkbox_);
     config_checkbox_layout->addStretch();
     config_layout->addRow(config_checkbox_layout);
+
+    touch_log_checkbox_ = new QCheckBox("生成触控日志", this);
+    touch_log_checkbox_->setToolTip("保存实际派发的触控事件，供谱面预览回放使用。");
+    config_layout->addRow(touch_log_checkbox_);
 
     auto start_stop_layout = new QHBoxLayout();
     start_button_ = new QPushButton("开始", this);
@@ -559,6 +566,7 @@ PlayConfig MainWindow::GetPlayConfig() const {
     pc.speed_factor = speed_factor_spin_->value();
     pc.sus_mode = sus_mode_checkbox_->isChecked();
     pc.auto_hit_delay = auto_hit_delay_checkbox_->isChecked();
+    pc.record_touch_log = touch_log_checkbox_->isChecked();
     pc.loop_count = play_loop_count_spin_->value();
     pc.multi_song_choice_button =
         multi_song_choice_combo_->currentData().toString() == GetSceneItemName(SceneItem::Choose)
@@ -668,8 +676,8 @@ void MainWindow::SetPlaySettingsEnabled(bool enabled) {
     QWidget* const settings[] = {
         cv_hit_delay_spin_, sus_hit_delay_spin_, sample_freq_spin_,
         speed_factor_spin_, play_mode_combo_, sus_mode_checkbox_,
-        auto_hit_delay_checkbox_, multi_mode_combo_, multi_max_diff_combo_,
-        multi_max_level_spin_, multi_song_choice_combo_,
+        auto_hit_delay_checkbox_, touch_log_checkbox_, multi_mode_combo_,
+        multi_max_diff_combo_, multi_max_level_spin_, multi_song_choice_combo_,
     };
     for (auto* widget : settings) {
         widget->setEnabled(enabled);

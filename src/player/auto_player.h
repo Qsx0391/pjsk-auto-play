@@ -34,6 +34,7 @@ struct PlayConfig {
     DifficultySelection difficulty = FixedDifficulty{SongDifficulty::kHard};
     bool sus_mode = false;
     bool auto_hit_delay = false;
+    bool record_touch_log = false;
     int loop_count = 0;
     SceneItem multi_song_choice_button = SceneItem::Random;
 };

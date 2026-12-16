@@ -212,7 +212,9 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
         NoteTimeEstimator estimator(pc_.speed_factor);
         NoteFinder finder(estimator, scene);
         const auto base_time = Now();
-        touch_log.Start(executor, base_time, finder.GetHitLine());
+        if (pc_.record_touch_log) {
+            touch_log.Start(executor, base_time, finder.GetHitLine());
+        }
         executor.SetBaseTime(base_time);
         executor.Start();
         StopChecker stop_checker(scene.GetPoint(SceneItem::Hp),
@@ -327,8 +329,10 @@ void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
         }
 
         const auto chart_start_time = *sync.Origin();
-        touch_log.Start(executor, chart_start_time, hit_line,
-                        (song.title + ' ' + song.difficulty).trimmed(), TouchLogChartId(score));
+        if (pc_.record_touch_log) {
+            touch_log.Start(executor, chart_start_time, hit_line,
+                            (song.title + ' ' + song.difficulty).trimmed(), TouchLogChartId(score));
+        }
         executor.SetBaseTime(chart_start_time + pc_.sus_hit_delay);
         executor.Start();
 

@@ -94,6 +94,7 @@ private:
     QCheckBox *img_show_checkbox_;
     QCheckBox *sus_mode_checkbox_;
     QCheckBox *auto_hit_delay_checkbox_;
+    QCheckBox *touch_log_checkbox_;
     QPushButton *start_button_;
     QPushButton *stop_button_;
     QPushButton *scenes_reload_button_;
