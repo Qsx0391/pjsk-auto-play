@@ -8,7 +8,7 @@ namespace psh {
 std::vector<Note> NoteTracker::Update(
     TimePoint frame_time,
     const std::vector<std::pair<NoteColor, std::vector<Note>>>& observations,
-    Milliseconds poll_interval) {
+    Milliseconds poll_interval, Milliseconds press_lead) {
     constexpr Milliseconds kMaxHitTimeDifference{52};
     constexpr int kMaxPositionDifference = 32;
     constexpr Milliseconds kOcclusionTime{130};
@@ -39,7 +39,8 @@ std::vector<Note> NoteTracker::Update(
             const bool clear_descent = dx <= 14 && descent >= 6 && Milliseconds{4 * descent} >= gap;
             // A clear continuation can survive an outlier in predicted hit time.
             const auto time_limit = clear_descent ? Milliseconds{85} : kMaxHitTimeDifference;
-            if (track.note.color != note.color || dt > time_limit ||
+            if (track.note.is_friction != note.is_friction ||
+                track.note.color != note.color || dt > time_limit ||
                 dx > kMaxPositionDifference || descent < -5) {
                 continue;
             }
@@ -62,8 +63,14 @@ std::vector<Note> NoteTracker::Update(
             track.note.box = note.box;
             ++track.count;
         }
+        track.note.is_slide |= note.is_slide;
         track.note.hit_width = std::max(track.note.hit_width, note.hit_width);
-        if (note.hold != HoldType::None) track.note.hold = note.hold;
+        if (note.IsHoldEnd() || (note.IsHoldBegin() && !track.note.is_slide)) {
+            track.note.hold = note.hold;
+        } else if (track.note.is_slide && track.note.IsHoldBegin()) {
+            // The arrow may become visible only after the first observation.
+            track.note.hold = HoldType::None;
+        }
         track.last_seen = frame_time;
         seen[match.track] = true;
         assigned[match.detection] = true;
@@ -72,14 +79,14 @@ std::vector<Note> NoteTracker::Update(
     for (size_t i = 0; i < detections.size(); ++i) {
         if (assigned[i]) continue;
         const auto& note = *detections[i];
-        // Lower detections can extend a track, but hit effects there must not
-        // open a new track.
-        if (note.box.y + note.box.height / 2 >= entry_lower_y_) continue;
+        // Small friction diamonds may only resolve below the normal entry band.
+        const int entry_limit = entry_lower_y_ + (note.is_friction ? 2 * note.box.width : 0);
+        if (note.box.y + note.box.height / 2 >= entry_limit) continue;
         const bool fragment = std::any_of(tracks_.begin(), tracks_.end(),
                                           [&](const Track& track) {
             // A wide note can break into several narrower contours later in
             // its descent. Keep later, independently timed notes eligible.
-            return track.submitted &&
+            return track.submitted && track.note.is_friction == note.is_friction &&
                    std::chrono::abs(track.note.hit_time - note.hit_time) <= Milliseconds{28} &&
                    note.box.y + 5 >= track.note.box.y &&
                    4 * note.hit_width <= 3 * track.note.hit_width &&
@@ -94,9 +101,22 @@ std::vector<Note> NoteTracker::Update(
     std::vector<Note> ready;
     for (auto& track : tracks_) {
         if (track.submitted) continue;
+        // A single bright diamond can be a transient particle.
+        if (track.note.is_friction && track.count < 2) continue;
         const auto deadline = track.note.hit_time;
-        if (track.count >= 2 || deadline <= frame_time + poll_interval ||
+        // Gold arrows fade in. Reserve time for the early press on a normal hold end.
+        const bool can_wait = deadline > frame_time + press_lead + poll_interval &&
+                              frame_time == track.last_seen;
+        const bool waiting_for_arrow = track.note.color == NoteColor::Yellow &&
+            !track.note.is_slide && (track.note.is_friction || can_wait);
+        if ((track.count >= 2 && !waiting_for_arrow) || deadline <= frame_time + poll_interval ||
             frame_time - track.last_seen >= kOcclusionTime) {
+            // A regular green bar is always a hold endpoint. If the ribbon
+            // stayed obscured, prefer a normal press over an early release.
+            if (!track.note.IsHold() && track.note.color == NoteColor::Green &&
+                !track.note.is_friction) {
+                track.note.hold = HoldType::HoldBegin;
+            }
             ready.push_back(track.note);
             track.submitted = true;
         }

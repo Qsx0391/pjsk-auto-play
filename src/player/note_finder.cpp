@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <stdexcept>
 
 #include "common/cv_utils.h"
@@ -10,7 +11,6 @@
 namespace {
 
 constexpr int kTapColorDelta = 6;
-constexpr int kHoldColorDelta = 20;
 
 const std::array<cv::Vec3b, static_cast<int>(psh::NoteColor::Count)> kNoteColors = {
 	cv::Vec3b{255, 243, 243}, // Blue
@@ -19,12 +19,128 @@ const std::array<cv::Vec3b, static_cast<int>(psh::NoteColor::Count)> kNoteColors
 	cv::Vec3b{203, 251, 255}  // Yellow
 };
 
-const std::array<cv::Vec3b, static_cast<int>(psh::HoldColor::Count)> kHoldColors = {
-	cv::Vec3b{180, 189, 112}, // Green
-	cv::Vec3b{176, 190, 178}  // Yellow
-};
-
 cv::Point CenterOf(const cv::Rect &rect) { return (rect.tl() + rect.br()) / 2; }
+
+using psh::ColorSimilar;
+using psh::NoteColor;
+
+std::optional<NoteColor> FrictionColor(const cv::Vec3b* row, int x, int radius) {
+    const auto left = row[x - radius];
+    const auto right = row[x + radius];
+    if (!ColorSimilar(left, right, 38)) return std::nullopt;
+    // A simultaneous tap can cover the colored bar, leaving only the diamond.
+    NoteColor color;
+    bool overlay = false;
+    if (ColorSimilar(left, {188, 252, 5}, 40)) {
+        color = NoteColor::Green;
+    } else if (ColorSimilar(left, {63, 194, 254}, 32)) {
+        color = NoteColor::Yellow;
+    } else if (ColorSimilar(left, {213, 175, 253}, 28)) {
+        color = NoteColor::Red;
+    } else if (ColorSimilar(left, kNoteColors[static_cast<int>(NoteColor::Blue)], 16)) {
+        color = NoteColor::Red;
+        overlay = true;
+    } else if (ColorSimilar(left, kNoteColors[static_cast<int>(NoteColor::Yellow)], 16)) {
+        color = NoteColor::Yellow;
+        overlay = true;
+    } else {
+        return std::nullopt;
+    }
+    // Look for both facets, excluding flat bars and arrow highlights.
+    int bright = 0;
+    int tinted = 0;
+    for (int dx = -radius / 2; dx <= radius / 2; ++dx) {
+        const auto pixel = row[x + dx];
+        if (pixel[0] >= 227 && pixel[1] >= 231 && pixel[2] >= 226) ++bright;
+        if (color == NoteColor::Red && ColorSimilar(pixel, {241, 207, 255}, 16)) ++tinted;
+        if (color == NoteColor::Yellow && ColorSimilar(pixel, {148, 233, 255}, 23)) ++tinted;
+    }
+    const int min_facet = std::max(2, radius / 5);
+    if (bright < min_facet || (color != NoteColor::Green && tinted < min_facet)) {
+        return std::nullopt;
+    }
+    if (overlay && color == NoteColor::Red && bright > radius * 0.75) return std::nullopt;
+    if (color == NoteColor::Red && !overlay &&
+        (!ColorSimilar(row[x - radius * 3 / 2], {213, 175, 253}, 20) ||
+         !ColorSimilar(row[x + radius * 3 / 2], {213, 175, 253}, 20))) return std::nullopt;
+    if (color == NoteColor::Yellow && !overlay &&
+        !ColorSimilar(row[x + radius * 3 / 2], left, 30)) return std::nullopt;
+    return color;
+}
+
+// A pink diamond has a dark magenta upper rim, even over a white tap.
+bool HasPinkRim(const cv::Mat& image, int x, int y, double pitch) {
+    const int half_width = cvRound(0.27 * pitch);
+    const int top = std::max(0, y - cvRound(0.34 * pitch));
+    int rim = 0;
+    for (int row = top; row < y; ++row) {
+        const auto* pixels = image.ptr<cv::Vec3b>(row);
+        for (int col = x - half_width; col < x + half_width; ++col) {
+            const auto& pixel = pixels[col];
+            const int b = pixel[0], g = pixel[1], r = pixel[2];
+            if (r > 122 && g < 135 && r - g > 52 && b - g > 24) ++rim;
+        }
+    }
+    return rim > 0.12 * (y - top) * 2 * half_width;
+}
+
+void BridgeGoldDiamonds(const cv::Mat& image, cv::Mat& mask) {
+    const int max_gap = image.cols / 12;
+    for (int y = 0; y < mask.rows; ++y) {
+        auto* highlight = mask.ptr<uchar>(y);
+        const auto* pixels = image.ptr<cv::Vec3b>(y);
+        int left = -1;
+        for (int x = 0; x < mask.cols; ++x) {
+            if (highlight[x]) {
+                // Require a solid highlight on either side of the diamond.
+                // Thin gold arrow outlines and sparkles can also have bright gaps.
+                if (left >= 3 && x > left + 1 && x + 3 < mask.cols &&
+                    highlight[left - 3] && highlight[x + 3]) {
+                    std::fill(highlight + left + 1, highlight + x, 255);
+                }
+                left = x;
+            } else if (left >= 0) {
+                const auto& p = pixels[x];
+                if (x - left > max_gap || p[0] < 75 || p[1] < 155 || p[2] < 175) left = -1;
+            }
+        }
+    }
+}
+
+// Arrow opacity and height animate. Reject flat bars and solid hold paths
+// by measuring the gold chevron's bounds and fill ratio in lane units.
+bool HasGoldArrow(const cv::Mat& image, int x, int y, double pitch) {
+    const int half_width = cvRound(2.5 * pitch);
+    const int top = cvRound(y - 3.9 * pitch);
+    const cv::Rect search = cv::Rect(x - half_width, top, 2 * half_width,
+                                     cvRound(y - 0.37 * pitch) - top) &
+                            cv::Rect({}, image.size());
+    if (search.empty()) return false;
+    cv::Mat mask(search.size(), CV_8U);
+    for (int row = 0; row < search.height; ++row) {
+        const auto* pixels = image.ptr<cv::Vec3b>(row + search.y) + search.x;
+        auto* out = mask.ptr<uchar>(row);
+        for (int col = 0; col < search.width; ++col) {
+            const auto& pixel = pixels[col];
+            const int b = pixel[0], g = pixel[1], r = pixel[2];
+            out[col] = g - b > 26 && r - g > 14 && r - g < 98 &&
+                       r > 128 && g > 85 && b < 140;
+        }
+    }
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    for (const auto& contour : contours) {
+        const auto box = cv::boundingRect(contour);
+        // Wide diagonal flicks can shift the arrow center by a full lane.
+        const double offset = std::abs(search.x + box.x + 0.5 * box.width - x);
+        if (box.width < pitch || box.width > 3.4 * pitch || box.height < 0.72 * pitch ||
+            y - (search.y + box.br().y) > 3.0 * pitch ||
+            offset > std::min(1.05 * pitch, 0.48 * box.width)) continue;
+        const double fill = cv::contourArea(contour) / box.area();
+        if (fill > 0.15 && fill < 0.6) return true;
+    }
+    return false;
+}
 
 } // namespace
 
@@ -96,6 +212,11 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
         static const cv::Mat horizontal_kernel =
             cv::getStructuringElement(cv::MORPH_RECT, {5, 1});
         cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, horizontal_kernel);
+        if (color_enum == NoteColor::Yellow) {
+            // A gold diamond over a tap splits its highlight. Bridge only gaps
+            // filled with gold so the arrow search uses the full bar's center.
+            BridgeGoldDiamonds(check_img, mask);
+        }
         cv::findContours(mask, note_contours_, cv::RETR_EXTERNAL,
                          cv::CHAIN_APPROX_SIMPLE);
         for (const auto &contour : note_contours_) {
@@ -121,16 +242,63 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
             note.hit_pos     = hit_line_.PosOf(line, pos);
             note.hit_time    = EstimateHitTimeFromTrackRow(pos.y - track_area_.y) + frame.capture_time;
             note.hit_width   = projected_width;
-            note.hold        = FindHoldType(frame, color_enum, box);
-            note.is_slide    = color_enum == NoteColor::Red || color_enum == NoteColor::Yellow;
+            note.is_slide    = color_enum == NoteColor::Red ||
+                (color_enum == NoteColor::Yellow &&
+                 HasGoldArrow(frame.img, pos.x, pos.y, line.length / 12.0));
+            note.hold        = FindHoldType(frame, note);
             // clang-format on
             notes.push_back(note);
         }
         ret.emplace_back(color_enum, std::move(notes));
     }
 
+    FindFrictionNotes(frame, ret);
     return ret;
 }
+
+void NoteFinder::FindFrictionNotes(
+    const Frame& frame, std::vector<std::pair<NoteColor, std::vector<Note>>>& found) const {
+    // SUS lane edges are integral, so diamond centers lie on half-lanes.
+    // Sample the bar on both sides to keep adjacent and overlapping notes separate.
+    constexpr int kLaneCount = 12;
+    constexpr int kHalfLanes = 2 * kLaneCount;
+    std::array<int, kHalfLanes - 1> last_row{};
+    for (int y = check_area_.y; y < check_area_.br().y; ++y) {
+        const auto line = TrackLineOf(y);
+        const double pitch = line.length / double(kLaneCount);
+        const int radius = cvRound(pitch * 0.5);
+        if (radius < 4 || y < note_entry_y_ - radius * 2) continue;
+        const auto* row = frame.img.ptr<cv::Vec3b>(y);
+        for (int i = 0; i < kHalfLanes - 1; ++i) {
+            const int x = line.pos.x + cvRound((i + 1) * pitch / 2);
+            if (x < radius * 2 || x + radius * 2 >= frame.img.cols ||
+                y - last_row[i] < radius) continue;
+            const auto diamond = FrictionColor(row, x, radius);
+            if (!diamond) continue;
+            const auto color = *diamond;
+            if (color == NoteColor::Red && !HasPinkRim(frame.img, x, y, pitch)) continue;
+
+            const int center_y = y + cvRound(pitch * 0.1);
+            if (center_y >= check_area_.br().y) continue;
+            const double lane_fraction = (i + 1) / double(kHalfLanes);
+            const auto center_line = TrackLineOf(center_y);
+            const auto center = center_line.PosOf(lane_fraction);
+            Note note{};
+            note.color = color;
+            note.is_friction = true;
+            note.is_slide = color == NoteColor::Red ||
+                            (color == NoteColor::Yellow && HasGoldArrow(frame.img, x, y, pitch));
+            note.box = {center.x - radius, center_y - radius / 2, radius * 2, radius};
+            note.hold = FindHoldType(frame, note);
+            note.hit_width = hit_line_.length / kLaneCount;
+            note.hit_pos = hit_line_.PosOf(lane_fraction);
+            note.hit_time = frame.capture_time + EstimateHitTimeFromTrackRow(center_y - track_area_.y);
+            found[static_cast<int>(color)].second.push_back(note);
+            last_row[i] = y;
+        }
+    }
+}
+
 
 cv::Mat NoteFinder::GetTrackImg(const cv::Mat &img) const { 
 	cv::Mat track_img;
@@ -138,30 +306,58 @@ cv::Mat NoteFinder::GetTrackImg(const cv::Mat &img) const {
 	return track_img;
 }
 
-HoldType NoteFinder::FindHoldType(const Frame &frame, NoteColor color,
-                                  cv::Rect rect) {
-    if (color == NoteColor::Blue) {
-        return HoldType::None;
+HoldType NoteFinder::FindHoldType(const Frame& frame, const Note& note) const {
+    if (note.color == NoteColor::Blue) return HoldType::None;
+
+    const auto center = CenterOf(note.box);
+    const auto line = TrackLineOf(center.y);
+    const double pitch = line.length / 12.0;
+    const double fraction = double(center.x - line.pos.x) / line.length;
+
+    // Follow the lane perspective outside the note's glow. Sample across the
+    // lane so a sloping ribbon need not pass through the exact center.
+    const auto coverage = [&](int direction, double offset = 0.0) {
+        int hits = 0;
+        for (double distance : {0.55, 0.70, 0.85}) {
+            const int y = center.y + direction * cvRound((distance + offset) * pitch);
+            if (y < track_top_.pos.y || y >= track_bottom_.pos.y ||
+                y < 0 || y >= frame.img.rows) continue;
+            const auto section = TrackLineOf(y);
+            const auto* pixels = frame.img.ptr<cv::Vec3b>(y);
+            for (int i = -4; i <= 4; ++i) {
+                const int x = section.PosOf(fraction + i / 96.0).x;
+                if (x < 0 || x >= frame.img.cols) continue;
+                const auto& pixel = pixels[x];
+                const int b = pixel[0], g = pixel[1], r = pixel[2];
+                // Translucent paths retain their tint over different backgrounds.
+                const bool green = g >= 165 && b >= 145 && g - r >= 24 && b - r >= 10;
+                const bool gold = r >= 170 && g >= 165 && g < 246 && b >= 120 &&
+                                  r - b >= 15 && g - b >= 12 && std::abs(r - g) < 40;
+                // Critical flicks can end a green ribbon. A plain gold note
+                // over a green ribbon, however, is often an independent tap.
+                const bool overlap = g >= 240 && b >= 155 && g - r >= 25 && g - b >= 15;
+                if ((green && (note.color != NoteColor::Yellow || note.is_slide)) ||
+                    (gold && note.color == NoteColor::Yellow) ||
+                    (note.is_friction && note.is_slide && overlap)) ++hits;
+            }
+        }
+        return hits;
+    };
+
+    const int below = coverage(1);
+    if (note.is_slide) {
+        // A flick diamond may sit on an unrelated continuous ribbon. Check
+        // both near and beyond the arrow, which can obscure either band.
+        if (note.is_friction) {
+            if (below < 12 || coverage(-1) >= 6 || coverage(-1, 1.0) >= 6)
+                return HoldType::None;
+            return HoldType::HoldEnd;
+        }
+        return below >= 8 ? HoldType::HoldEnd : HoldType::None;
     }
-
-    HoldColor hold_color =
-        color == NoteColor::Yellow ? HoldColor::Yellow : HoldColor::Green;
-    const cv::Vec3b &target = kHoldColors[static_cast<int>(hold_color)];
-
-    const auto center = CenterOf(rect);
-    const cv::Point offset{0, kHoldCheckDY + rect.height / 2};
-    const auto lower = center + offset;
-    if (lower.y < frame.img.rows &&
-        ColorSimilar(frame.img.at<cv::Vec3b>(lower), target, kHoldColorDelta)) {
-        return HoldType::HoldEnd;
-    }
-
-    const auto upper = center - offset;
-    if (upper.y >= 0 &&
-        ColorSimilar(frame.img.at<cv::Vec3b>(upper), target, kHoldColorDelta)) {
-        return HoldType::HoldBegin;
-    }
-
+    const int above = coverage(-1);
+    if (below >= 12 && below > above) return HoldType::HoldEnd;
+    if (above >= 12 && above > below) return HoldType::HoldBegin;
     return HoldType::None;
 }
 

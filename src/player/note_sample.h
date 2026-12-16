@@ -16,7 +16,7 @@ public:
     std::vector<Note> Update(
         TimePoint frame_time,
         const std::vector<std::pair<NoteColor, std::vector<Note>>>& observations,
-        Milliseconds poll_interval);
+        Milliseconds poll_interval, Milliseconds press_lead);
 
 private:
     struct Track {

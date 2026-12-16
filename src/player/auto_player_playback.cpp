@@ -199,7 +199,10 @@ void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
 
 void AutoPlayer::ExecuteTouch(TouchExecutor& executor, const Note& note,
                               Milliseconds hit_delay, TimePoint base_time) const {
-    const bool is_hold_end = note.IsHoldEnd();
+    // The six persistent contacts already cover passive friction notes.
+    if (note.is_friction && !note.is_slide) return;
+    // Persistent contacts also cover the hold before a friction flick.
+    const bool is_hold_end = !note.is_friction && note.IsHoldEnd();
     const auto now = Now();
     const auto hit_time = note.hit_time + hit_delay;
     if (is_hold_end && note.is_slide) {
@@ -267,8 +270,9 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
                 const Milliseconds hit_delay = pc_.auto_hit_delay
                     ? calibration.Update(frame_) : pc_.cv_hit_delay;
                 auto found = finder.FindAllNotes(frame_);
+                const auto press_lead = std::max(0ms, -hit_delay - kCvSlideDelay - kCvHoldDelay);
                 for (const auto& note : tracker.Update(frame_.capture_time, found,
-                                                       pc_.check_loop_delay)) {
+                                                       pc_.check_loop_delay, press_lead)) {
                     ExecuteTouch(executor, note, hit_delay, base_time);
                 }
                 check_time = now +

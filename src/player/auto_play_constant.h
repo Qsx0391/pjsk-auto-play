@@ -16,8 +16,6 @@ namespace psh {
 
 enum class NoteColor { Blue, Green, Red, Yellow, Count };
 
-enum class HoldColor { Green, Yellow, Count };
-
 enum class HoldType { None, HoldBegin, HoldEnd, Count };
 
 enum class SongStatus { kUnplayed, kClear, kFullCombo, kAllPerfect, Count };

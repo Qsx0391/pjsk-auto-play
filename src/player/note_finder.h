@@ -21,6 +21,7 @@ class Scene;
 
 struct Note {
     bool is_slide;
+    bool is_friction = false;
     HoldType hold;
     NoteColor color;
     cv::Rect box;
@@ -36,7 +37,6 @@ struct Note {
 class NoteFinder {
 public:
     static constexpr int kMinNoteWidth = 45;
-    static constexpr int kHoldCheckDY = 6;
 
     NoteFinder(NoteTimeEstimator& estimator, const Scene& scene);
     NoteFinder(const NoteFinder&) = default;
@@ -50,7 +50,9 @@ public:
     cv::Mat GetTrackImg(const cv::Mat& img) const;
 
 private:
-    HoldType FindHoldType(const Frame& frame, NoteColor color, cv::Rect rect);
+    void FindFrictionNotes(const Frame& frame,
+                           std::vector<std::pair<NoteColor, std::vector<Note>>>& found) const;
+    HoldType FindHoldType(const Frame& frame, const Note& note) const;
     HorizontalSegment TrackLineOf(int line_y) const;
 
     NoteTimeEstimator& estimator_;
