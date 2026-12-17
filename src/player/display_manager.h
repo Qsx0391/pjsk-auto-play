@@ -3,23 +3,20 @@
 #ifndef PSH_PLAYER_DISPLAY_MANAGER_H_
 #define PSH_PLAYER_DISPLAY_MANAGER_H_
 
-#include <atomic>
-#include <functional>
+#include <cstdint>
 #include <mutex>
 
 #include <QObject>
+#include <QPointer>
 #include <QWidget>
 #include <QImage>
 #include <QEvent>
 
 #include <opencv2/core/mat.hpp>
 
-#include "player/note_finder.h"
 #include "touch/i_touch.h"
 
 namespace psh {
-
-class DisplayManager;
 
 class DisplayWidget : public QWidget {
     Q_OBJECT
@@ -27,10 +24,12 @@ public:
     explicit DisplayWidget(QWidget* parent = nullptr);
     ~DisplayWidget() override = default;
 
-public slots:
     void updateFrame(
         const QImage& img,
         const std::vector<std::pair<int, cv::Point>>& touch_points);
+
+signals:
+    void closing();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -50,34 +49,25 @@ public:
     static void StartDisplay();
     static void StopDisplay();
 
-    static bool UpdateDisplay(
-        const cv::Mat& frame, TouchController& touch,
-        const std::vector<std::pair<NoteColor, std::vector<Note>>>& notes);
-
+    static bool UpdateDisplay(const cv::Mat& frame, TouchController& touch);
     static DisplayManager& Instance();
-
-    void CloseWindow();
 
 signals:
     void displayOff();
 
-    void requestUpdateGui(const QImage& img,
-                          const std::vector<std::pair<int, cv::Point>>& points);
-    void requestCloseGui();
-    void requestShowGui(int width, int height);
-
 private:
-    DisplayManager();
-    DisplayManager(const DisplayManager&) = delete;
-    DisplayManager& operator=(const DisplayManager&) = delete;
+    DisplayManager() = default;
+    void PresentLatest();
+    void Disable();
 
-    void CreateWidgetIfNeeded();
-
-    std::atomic_bool display_enable_{false};
-    bool window_created_ = false;
-
-    DisplayWidget* widget_ = nullptr;
-    std::mutex widget_mutex_;
+    // Only the GUI thread accesses the widget. Never call Qt while holding the frame lock.
+    QPointer<DisplayWidget> widget_;
+    std::mutex frame_mutex_;
+    bool enabled_ = false;
+    std::uint64_t generation_ = 0;
+    QImage latest_image_;
+    std::vector<std::pair<int, cv::Point>> latest_points_;
+    bool update_queued_ = false;
 };
 
 } // namespace psh

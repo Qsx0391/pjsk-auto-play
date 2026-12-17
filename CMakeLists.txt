@@ -99,6 +99,14 @@ set(SOURCES
 )
 add_subdirectory(depends/MikuMikuWorld)
 
+add_executable(display_manager_test EXCLUDE_FROM_ALL
+        tests/display_manager_test.cpp
+        src/player/display_manager.cpp
+        src/touch/i_touch.cpp
+)
+target_include_directories(display_manager_test PRIVATE src)
+target_link_libraries(display_manager_test PRIVATE Qt6::Widgets ${OpenCV_LIBS} spdlog::spdlog_header_only)
+
 add_executable(scene_config_test EXCLUDE_FROM_ALL
         tests/scene_config_test.cpp
         src/scene/scenes.cpp

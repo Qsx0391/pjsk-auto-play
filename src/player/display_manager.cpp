@@ -1,12 +1,11 @@
 #include "display_manager.h"
 
 #include <opencv2/opencv.hpp>
-#include <spdlog/spdlog.h>
-#include <QApplication>
+#include <QCloseEvent>
 #include <QPainter>
 #include <QThread>
 
-#include "player/auto_play_constant.h"
+#include <utility>
 
 namespace psh {
 
@@ -72,11 +71,9 @@ void DisplayWidget::paintEvent(QPaintEvent* event) {
 }
 
 void DisplayWidget::closeEvent(QCloseEvent* event) {
-    DisplayManager::Instance().CloseWindow();
     QWidget::closeEvent(event);
+    if (event->isAccepted()) emit closing();
 }
-
-DisplayManager::DisplayManager() {}
 
 DisplayManager& DisplayManager::Instance() {
     static DisplayManager instance;
@@ -84,91 +81,80 @@ DisplayManager& DisplayManager::Instance() {
 }
 
 void DisplayManager::StartDisplay() {
-    Instance().display_enable_.store(true, std::memory_order_release);
+    auto& inst = Instance();
+    Q_ASSERT(QThread::currentThread() == inst.thread());
+    std::lock_guard lock(inst.frame_mutex_);
+    inst.enabled_ = true;
+}
+
+void DisplayManager::Disable() {
+    std::lock_guard lock(frame_mutex_);
+    if (!enabled_) return;
+    enabled_ = false;
+    ++generation_;
+    latest_image_ = {};
+    latest_points_.clear();
+    // An already queued callback can consume a new frame after a fast reopen.
 }
 
 void DisplayManager::StopDisplay() {
-    Instance().display_enable_.store(false, std::memory_order_release);
-    Instance().CloseWindow();
-}
-
-static QImage MatToQImage(const cv::Mat& mat) {
-    if (mat.empty()) return QImage();
-
-    cv::Mat rgb;
-    cv::cvtColor(mat, rgb, cv::COLOR_BGR2RGB);
-
-    return QImage((const unsigned char*)rgb.data, rgb.cols, rgb.rows, rgb.step,
-                  QImage::Format_RGB888)
-        .copy();
-}
-
-bool DisplayManager::UpdateDisplay(
-    const cv::Mat& frame, TouchController& touch,
-    const std::vector<std::pair<NoteColor, std::vector<Note>>>& notes) {
     auto& inst = Instance();
-
-    if (!inst.display_enable_.load(std::memory_order_acquire)) {
-        if (inst.window_created_) {
-            inst.CloseWindow();
-        }
-        return false;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(inst.widget_mutex_);
-        if (!inst.widget_) {
-            QMetaObject::invokeMethod(
-                QApplication::instance(),
-                [&inst, &frame]() {
-                    if (!inst.widget_) {
-                        inst.widget_ = new DisplayWidget();
-                        inst.widget_->resize(frame.cols, frame.rows);
-                        inst.widget_->show();
-
-                        connect(&inst, &DisplayManager::requestUpdateGui,
-                                inst.widget_, &DisplayWidget::updateFrame,
-                                Qt::QueuedConnection);
-
-                        connect(inst.widget_, &QObject::destroyed, &inst,
-                                [&inst]() {
-                                    std::lock_guard<std::mutex> lk(
-                                        inst.widget_mutex_);
-                                    inst.widget_ = nullptr;
-                                    inst.window_created_ = false;
-                                    inst.displayOff();
-                                });
-                    }
-                },
-                Qt::BlockingQueuedConnection);
-
-            inst.window_created_ = true;
-            spdlog::info("Screen display (Qt) started");
-        }
-    }
-
-    auto notes_empty = [&notes]() -> bool {
-        for (const auto& each : notes) {
-            if (!each.second.empty()) return false;
-        }
-        return true;
-    };
-    auto touch_points = touch.GetCurrentTouchPoints();
-
-    QImage qimg = MatToQImage(frame);
-
-    emit inst.requestUpdateGui(qimg, touch_points);
-
-    return inst.window_created_;
+    Q_ASSERT(QThread::currentThread() == inst.thread());
+    inst.Disable();
+    if (inst.widget_) inst.widget_->close();
 }
 
-void DisplayManager::CloseWindow() {
-    std::lock_guard<std::mutex> lock(widget_mutex_);
-    if (widget_) {
-        QMetaObject::invokeMethod(widget_, "close", Qt::QueuedConnection);
+bool DisplayManager::UpdateDisplay(const cv::Mat& frame, TouchController& touch) {
+    auto& inst = Instance();
+    std::uint64_t generation;
+    {
+        std::lock_guard lock(inst.frame_mutex_);
+        if (!inst.enabled_ || frame.empty()) return false;
+        generation = inst.generation_;
     }
-    window_created_ = false;
-    spdlog::info("Screen display stopped request sent");
+
+    auto points = touch.GetCurrentTouchPoints();
+    QImage image(frame.data, frame.cols, frame.rows, frame.step, QImage::Format_BGR888);
+    auto snapshot = image.copy();
+    {
+        std::lock_guard lock(inst.frame_mutex_);
+        if (!inst.enabled_ || generation != inst.generation_) return false;
+        inst.latest_image_ = std::move(snapshot);
+        inst.latest_points_ = std::move(points);
+        if (inst.update_queued_) return true;
+        inst.update_queued_ = true;
+    }
+    QMetaObject::invokeMethod(&inst, &DisplayManager::PresentLatest, Qt::QueuedConnection);
+    return true;
+}
+
+void DisplayManager::PresentLatest() {
+    Q_ASSERT(QThread::currentThread() == thread());
+    QImage image;
+    std::vector<std::pair<int, cv::Point>> points;
+    {
+        std::lock_guard lock(frame_mutex_);
+        update_queued_ = false;
+        if (!enabled_ || latest_image_.isNull()) return;
+        image = std::move(latest_image_);
+        points.swap(latest_points_);
+    }
+
+    if (!widget_) {
+        auto* widget = new DisplayWidget();
+        widget_ = widget;
+        connect(widget, &DisplayWidget::closing, this, [this, widget] {
+            if (widget_ != widget) return;
+            widget_.clear();
+            Disable();
+            emit displayOff();
+        });
+        widget->resize(image.size());
+        widget->updateFrame(image, points);
+        widget->show();
+    } else {
+        widget_->updateFrame(image, points);
+    }
 }
 
 } // namespace psh

@@ -202,7 +202,6 @@ void AutoPlayer::StartHoldTouch(TouchExecutor& executor,
 void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
     spdlog::info("Start simple cv auto play");
     Finalizer finalizer([this]() {
-        // DisplayManager::StopDisplay();
         spdlog::info("Stop simple cv auto play");
     });
 
@@ -254,7 +253,7 @@ void AutoPlayer::SimpleCvPlayLoop(const Scene& scene) {
                     executor.Execute(std::move(stream));
                 }
                 check_time = now +
-                    (DisplayManager::UpdateDisplay(frame_.img, touch_, found)
+                    (DisplayManager::UpdateDisplay(frame_.img, touch_)
                          ? kDisplayDelay : pc_.check_loop_delay);
             }
 
@@ -271,7 +270,6 @@ void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
                              const Scene& scene) {
     spdlog::info("Start SUS play");
     Finalizer finalizer([this]() {
-        // DisplayManager::StopDisplay();
         spdlog::info("Stop SUS play");
     });
 
@@ -324,7 +322,7 @@ void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
                              (*sync.Origin() + earliest_press + pc_.sus_hit_delay - Now()).count());
                 break;
             }
-            DisplayManager::UpdateDisplay(frame_.img, touch_, found);
+            DisplayManager::UpdateDisplay(frame_.img, touch_);
             InterruptibleWait(run_flag_, interval);
         }
 
@@ -367,7 +365,7 @@ void AutoPlayer::SusPlayLoop(const SusLoader::SusResult& song,
                     applied_delay = delay;
                 }
             }
-            const bool display = DisplayManager::UpdateDisplay(frame_.img, touch_, found);
+            const bool display = DisplayManager::UpdateDisplay(frame_.img, touch_);
             const auto wait = pc_.auto_hit_delay ? interval : (display ? kDisplayDelay : kMainLoopDelay);
             InterruptibleWait(run_flag_, wait);
         }
