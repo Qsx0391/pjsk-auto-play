@@ -225,7 +225,7 @@ bool StoryAutoReader::ReadStory(bool retry_confirmation) {
         const auto detected = scene ? scene->id : SceneId::Count;
         const auto now = steady_clock::now();
         stability.Observe(detected, now);
-        if (scene && !stability.IsStableFor(scene->stable_for, now)) {
+        if (scene && !stability.IsStableFor(scene->check.stable_for, now)) {
             continue;
         }
         if (scene && scene->id == SceneId::StoryReward) {

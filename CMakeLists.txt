@@ -99,6 +99,17 @@ set(SOURCES
 )
 add_subdirectory(depends/MikuMikuWorld)
 
+add_executable(scene_config_test EXCLUDE_FROM_ALL
+        tests/scene_config_test.cpp
+        src/scene/scenes.cpp
+        src/scene/scene_definition.cpp
+        src/common/cv_utils.cpp
+        src/ocr/ocr_utils.cpp
+)
+target_include_directories(scene_config_test PRIVATE src)
+target_link_libraries(scene_config_test PRIVATE Qt6::Widgets ${OpenCV_LIBS}
+        spdlog::spdlog_header_only Tesseract::libtesseract)
+
 add_executable(sus_sync_test EXCLUDE_FROM_ALL
         tests/sus_sync_test.cpp
         src/sus/visual_sync.cpp

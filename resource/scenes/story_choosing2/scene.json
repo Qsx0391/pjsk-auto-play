@@ -8,6 +8,8 @@
         ]
     },
     "check": {
+        "stable_ms": 250,
+        "min_psnr": 35.0,
         "height": 35,
         "width": 32,
         "x": 1126,
@@ -25,5 +27,5 @@
             "width": 518
         }
     },
-    "version": 1
+    "version": 2
 }

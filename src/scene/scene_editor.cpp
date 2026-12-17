@@ -20,6 +20,8 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QSpinBox>
+#include <limits>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -122,9 +124,9 @@ void SceneCanvas::paintEvent(QPaintEvent*) {
     }
 
     // 识别区域
-    if (scene_->check_rect.width > 0 && scene_->check_rect.height > 0) {
+    if (scene_->check.rect.width > 0 && scene_->check.rect.height > 0) {
         p.setPen(QPen(QColor(80, 255, 120), 2));
-        QRectF r = toWidgetRect(scene_->check_rect);
+        QRectF r = toWidgetRect(scene_->check.rect);
         p.drawRect(r);
         p.drawText(r.topLeft() - QPointF(0, 4), "识别区域");
     }
@@ -255,7 +257,7 @@ void SceneCanvas::mouseReleaseEvent(QMouseEvent* e) {
             if (r.height < 1) {
                 r.height = 1;
             }
-            scene_->check_rect = r;
+            scene_->check.rect = r;
         } else if (mode_ == Mode::Rect && !current_item_.isEmpty()) {
             cv::Rect r(drag_start_, ip);
             if (r.width < 1) {
@@ -336,6 +338,19 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
     check_text_edit_->setPlaceholderText("输入 OCR 必须包含的文字");
     check_text_edit_->setAccessibleName("OCR 匹配文字");
     rl->addWidget(check_text_edit_);
+    psnr_spin_ = new NoWheelWidget<QDoubleSpinBox>(this);
+    psnr_spin_->setPrefix("PSNR 阈值  ");
+    psnr_spin_->setSuffix(" dB");
+    psnr_spin_->setRange(0, Scene::SceneCheckConfig::MaxPsnr);
+    rl->addWidget(psnr_spin_);
+    stable_spin_ = new NoWheelWidget<QSpinBox>(this);
+    stable_spin_->setPrefix("稳定时间  ");
+    stable_spin_->setSuffix(" ms");
+    stable_spin_->setRange(0, std::numeric_limits<int>::max());
+    stable_spin_->setSingleStep(50);
+    rl->addWidget(stable_spin_);
+    test_button_ = new QPushButton("测试当前游戏画面", this);
+    rl->addWidget(test_button_);
 
     rl->addWidget(new QLabel("场景属性"));
     items_list_ = new QListWidget(this);
@@ -380,13 +395,32 @@ SceneEditorDialog::SceneEditorDialog(IScreen* screen, QWidget* parent)
             });
     connect(check_method_combo_, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (index >= 0) {
-            working_.check_method = static_cast<CheckMethod>(
+            working_.check.method = static_cast<CheckMethod>(
                 check_method_combo_->itemData(index).toInt());
         }
-        check_text_edit_->setVisible(working_.check_method == CheckMethod::Ocr);
+        psnr_spin_->setVisible(working_.check.method == CheckMethod::Psnr);
+        check_text_edit_->setVisible(working_.check.method == CheckMethod::Ocr);
+    });
+    connect(psnr_spin_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+        working_.check.min_psnr = value;
+    });
+    connect(stable_spin_, &QSpinBox::valueChanged, this, [this](int value) {
+        working_.check.stable_for = std::chrono::milliseconds(value);
+    });
+    connect(test_button_, &QPushButton::clicked, this, [this] {
+        try {
+            const auto frame = screen_->Capture();
+            if (frame.empty()) {
+                status_label_->setText("未截取到游戏画面");
+                return;
+            }
+            status_label_->setText(working_.TestCheck(frame) ? "当前帧匹配" : "当前帧未匹配");
+        } catch (const std::exception& e) {
+            status_label_->setText(QString("测试失败 %1").arg(e.what()));
+        }
     });
     connect(check_text_edit_, &QLineEdit::textEdited, this, [this](const QString& text) {
-        working_.check_text = text;
+        working_.check.text = text;
     });
     connect(add_scene_button, &QPushButton::clicked, this, &SceneEditorDialog::AddScene);
     connect(delete_scene_button_, &QPushButton::clicked, this, &SceneEditorDialog::DeleteScene);
@@ -444,11 +478,20 @@ void SceneEditorDialog::LoadScene(const QString& name) {
     {
         const QSignalBlocker blocker(check_method_combo_);
         check_method_combo_->setCurrentIndex(
-            check_method_combo_->findData(static_cast<int>(working_.check_method)));
+            check_method_combo_->findData(static_cast<int>(working_.check.method)));
     }
     check_method_combo_->setEnabled(has_scene);
-    check_text_edit_->setText(working_.check_text);
-    check_text_edit_->setVisible(has_scene && working_.check_method == Scene::CheckMethod::Ocr);
+    check_text_edit_->setText(working_.check.text);
+    check_text_edit_->setVisible(has_scene && working_.check.method == Scene::CheckMethod::Ocr);
+    {
+        const QSignalBlocker psnr_blocker(psnr_spin_);
+        const QSignalBlocker stable_blocker(stable_spin_);
+        psnr_spin_->setValue(working_.check.min_psnr);
+        stable_spin_->setValue(static_cast<int>(working_.check.stable_for.count()));
+    }
+    psnr_spin_->setVisible(has_scene && working_.check.method == Scene::CheckMethod::Psnr);
+    stable_spin_->setEnabled(has_scene);
+    test_button_->setEnabled(has_scene && screen_);
     upload_button_->setEnabled(has_scene);
     capture_button_->setEnabled(has_scene && screen_);
     save_button_->setEnabled(has_scene);
@@ -602,7 +645,7 @@ void SceneEditorDialog::RefreshItems() {
 
 void SceneEditorDialog::DeleteItem() {
     if (CurrentMode() == SceneCanvas::Mode::Check) {
-        working_.check_rect = {};
+        working_.check.rect = {};
         canvas_->SetCurrentItem({});
         status_label_->setText("已删除识别区域，保存后生效");
         return;
@@ -635,8 +678,8 @@ void SceneEditorDialog::UploadScreenshot() {
         return;
     }
     working_.full_img = img;
-    if (working_.check_rect.width <= 0 || working_.check_rect.height <= 0) {
-        working_.check_rect = cv::Rect(0, 0, img.cols, img.rows);
+    if (working_.check.rect.width <= 0 || working_.check.rect.height <= 0) {
+        working_.check.rect = cv::Rect(0, 0, img.cols, img.rows);
     }
     canvas_->SetScene(&working_);
     status_label_->setText("截图已上传，可拖拽调整识别区域");
@@ -653,8 +696,8 @@ void SceneEditorDialog::CaptureFrame() {
             return;
         }
         working_.full_img = img;
-        if (working_.check_rect.width <= 0 || working_.check_rect.height <= 0) {
-            working_.check_rect = cv::Rect(0, 0, img.cols, img.rows);
+        if (working_.check.rect.width <= 0 || working_.check.rect.height <= 0) {
+            working_.check.rect = cv::Rect(0, 0, img.cols, img.rows);
         }
         canvas_->SetScene(&working_);
         status_label_->setText("已从游戏截取画面，可拖拽调整识别区域");

@@ -36,7 +36,7 @@ public:
             if (should_exit_()) {
                 return nullptr;
             }
-            if (scene && IsStableFor(scene->stable_for)) {
+            if (scene && IsStableFor(scene->check.stable_for)) {
                 return scene;
             }
 

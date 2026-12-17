@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <limits>
 #include <stdexcept>
 
 #include "common/cv_utils.h"
@@ -81,7 +82,7 @@ std::shared_ptr<const Scene> Scenes::MatchScene(
         }
         auto scene = scenes.value(GetSceneDefinition(id).name);
         if (scene && scene->HasCheck() &&
-            scene->Check(img, min_psnr.value_or(scene->min_match_psnr_))) {
+            scene->Check(img, min_psnr)) {
             return scene;
         }
     }
@@ -177,7 +178,7 @@ Scene Scenes::ParseSceneDir(const QString& dirPath,
     Scene scene;
     scene.name = name;
     scene.id = id;
-    int version = 0;
+    QJsonObject params;
 
     QDir scene_dir(dirPath);
 
@@ -196,22 +197,22 @@ Scene Scenes::ParseSceneDir(const QString& dirPath,
         QJsonDocument doc = QJsonDocument::fromJson(data);
         if (doc.isObject()) {
             QJsonObject root = doc.object();
-            version = root.value("version").toInt();
 
             // check（识别区域）
             if (root.contains("check")) {
-                QJsonObject c = root["check"].toObject();
-                scene.check_rect = cv::Rect(c["x"].toInt(), c["y"].toInt(),
+                params = root["check"].toObject();
+                const auto& c = params;
+                scene.check.rect = cv::Rect(c["x"].toInt(), c["y"].toInt(),
                                          c["width"].toInt(),
                                          c["height"].toInt());
                 const auto method = c.value("method");
                 if (method == QStringLiteral("white_text")) {
-                    scene.check_method = Scene::CheckMethod::WhiteText;
+                    scene.check.method = Scene::CheckMethod::WhiteText;
                 } else if (method == QStringLiteral("ocr")) {
-                    scene.check_method = Scene::CheckMethod::Ocr;
-                    scene.check_text = c.value("text").toString();
+                    scene.check.method = Scene::CheckMethod::Ocr;
+                    scene.check.text = c.value("text").toString();
                 } else if (!method.isUndefined() && method != QStringLiteral("psnr")) {
-                    scene.check_method = Scene::CheckMethod::Unknown;
+                    scene.check.method = Scene::CheckMethod::Unknown;
                 }
             }
 
@@ -261,28 +262,18 @@ Scene Scenes::ParseSceneDir(const QString& dirPath,
         }
     }
 
-    if (version == 0 &&
-        (id == SceneId::SoloSongPlaying || id == SceneId::MultiSongPlaying)) {
-        // Supply fields introduced after the original playing scene files.
-        if (!scene.areas.contains(GetSceneItemName(SceneItem::Track))) {
-            Scene::Area track;
-            Scene::BuildArea({{610, 0}, {669, 0}, {1270, 720}, {10, 720}}, track);
-            scene.areas.insert(GetSceneItemName(SceneItem::Track), track);
-        }
-        for (const auto item : {SceneItem::NoteCheckTop, SceneItem::NoteCheckBottom,
-                                SceneItem::NoteEntry}) {
-            const auto name = GetSceneItemName(item);
-            if (!scene.points.contains(name)) {
-                const int y = item == SceneItem::NoteCheckTop ? 80
-                    : item == SceneItem::NoteCheckBottom ? 270 : 150;
-                scene.points.insert(name, cv::Point(640, y));
-            }
-        }
-        if (!scene.rects.contains(GetSceneItemName(SceneItem::HitLine))) {
-            scene.rects.insert(GetSceneItemName(SceneItem::HitLine), cv::Rect(137, 543, 1005, 48));
-        }
+    const double psnr = params.value("min_psnr").toDouble(-1);
+    const int ms = params.value("stable_ms").toInt(-1);
+    if (psnr >= 0 && psnr <= Scene::SceneCheckConfig::MaxPsnr) {
+        scene.check.min_psnr = psnr;
+    } else if (params.contains("min_psnr")) {
+        spdlog::warn("Scene '{}': invalid min_psnr, using default", name.toStdString());
     }
-
+    if (ms >= 0) {
+        scene.check.stable_for = std::chrono::milliseconds(ms);
+    } else if (params.contains("stable_ms")) {
+        spdlog::warn("Scene '{}': invalid stable_ms, using default", name.toStdString());
+    }
     scene.RebuildCheck();
     return scene;
 }
@@ -297,31 +288,6 @@ void Scenes::loadScenes() {
     int configured = 0;
     auto load = [&](const QString& name, SceneId id) {
         Scene scene = ParseSceneDir(baseDir.filePath(name), name, id);
-        using namespace std::chrono_literals;
-        switch (id) {
-        case SceneId::SoloSongPlaying:
-        case SceneId::MultiSongPlaying:
-            scene.stable_for = 0ms;
-            scene.min_match_psnr_ = 40.0;
-            break;
-        case SceneId::EventChoosing:
-        case SceneId::StoryChoosing1:
-        case SceneId::StoryChoosing2:
-        case SceneId::StoryConfirm:
-        case SceneId::StoryReading:
-        case SceneId::StoryReward:
-            scene.stable_for = 250ms;
-            break;
-        case SceneId::SoloLiveClear:
-        case SceneId::MultiLiveClear:
-            scene.stable_for = 200ms;
-            break;
-        case SceneId::MultiRoomDisbanded:
-            scene.stable_for = 0ms;
-            break;
-        default:
-            break;
-        }
         if (!scene.HasCheck()) {
             spdlog::warn("Scene '{}': missing or invalid recognition configuration ({})",
                          name.toStdString(), root.toStdString());
@@ -345,13 +311,13 @@ void Scenes::loadScenes() {
 }
 
 bool Scene::HasCheck() const {
-    switch (check_method) {
+    switch (check.method) {
     case CheckMethod::Psnr:
     case CheckMethod::WhiteText:
         return !check_img_.empty();
     case CheckMethod::Ocr:
-        return !check_rect.empty() && check_rect.x >= 0 && check_rect.y >= 0 &&
-               !NormalizeCheckText(check_text).isEmpty();
+        return !check.rect.empty() && check.rect.x >= 0 && check.rect.y >= 0 &&
+               !NormalizeCheckText(check.text).isEmpty();
     case CheckMethod::Unknown:
         return false;
     }
@@ -360,12 +326,12 @@ bool Scene::HasCheck() const {
 
 void Scene::RebuildCheck() {
     check_img_.release();
-    if (check_method == CheckMethod::Ocr || check_method == CheckMethod::Unknown ||
-        !ContainsRegion(full_img, check_rect)) {
+    if (check.method == CheckMethod::Ocr || check.method == CheckMethod::Unknown ||
+        !ContainsRegion(full_img, check.rect)) {
         return;
     }
-    const auto roi = full_img(check_rect);
-    if (check_method == CheckMethod::Psnr) {
+    const auto roi = full_img(check.rect);
+    if (check.method == CheckMethod::Psnr) {
         check_img_ = roi.clone();
     } else {
         auto mask = WhiteTextMask(roi);
@@ -399,10 +365,14 @@ void Scene::BuildArea(const std::vector<cv::Point2f>& src_pts, Area& out) {
 }
 
 void Scene::SaveToDir(const QString& dirPath) const {
-    if (check_method == CheckMethod::Unknown) {
+    if (!(check.min_psnr >= 0 && check.min_psnr <= SceneCheckConfig::MaxPsnr) ||
+        check.stable_for.count() < 0 || check.stable_for.count() > std::numeric_limits<int>::max()) {
+        throw std::invalid_argument("Invalid scene recognition parameters");
+    }
+    if (check.method == CheckMethod::Unknown) {
         throw std::runtime_error("Unknown scene recognition method");
     }
-    if (check_method != CheckMethod::Psnr) {
+    if (check.method != CheckMethod::Psnr) {
         Scene validated = *this;
         validated.RebuildCheck();
         if (!validated.HasCheck()) {
@@ -429,18 +399,22 @@ void Scene::SaveToDir(const QString& dirPath) const {
                   static_cast<qint64>(buf.size()));
     }
 
-    QJsonObject root{{"version", 1}};
-    if (!check_rect.empty()) {
-        QJsonObject check{{"x", check_rect.x}, {"y", check_rect.y},
-                          {"width", check_rect.width}, {"height", check_rect.height}};
-        if (check_method == CheckMethod::WhiteText) {
-            check["method"] = QStringLiteral("white_text");
-        } else if (check_method == CheckMethod::Ocr) {
-            check["method"] = QStringLiteral("ocr");
-            check["text"] = check_text;
-        }
-        root["check"] = check;
+    QJsonObject root{{"version", 2}};
+    QJsonObject params{{"stable_ms", static_cast<int>(check.stable_for.count())},
+                       {"min_psnr", check.min_psnr}};
+    if (!check.rect.empty()) {
+        params["x"] = check.rect.x;
+        params["y"] = check.rect.y;
+        params["width"] = check.rect.width;
+        params["height"] = check.rect.height;
     }
+    if (check.method == CheckMethod::WhiteText) {
+        params["method"] = QStringLiteral("white_text");
+    } else if (check.method == CheckMethod::Ocr) {
+        params["method"] = QStringLiteral("ocr");
+        params["text"] = check.text;
+    }
+    root["check"] = params;
 
     auto writeItems = [&](const char* group, const auto& items, auto serialize) {
         QJsonObject object;
@@ -469,15 +443,21 @@ void Scene::SaveToDir(const QString& dirPath) const {
     writeFile("scene.json", data.constData(), data.size());
 }
 
-bool Scene::Check(const cv::Mat& img, double min_psnr) const {
-    if (!HasCheck() || !ContainsRegion(img, check_rect)) {
+bool Scene::TestCheck(const cv::Mat& img) const {
+    Scene draft = *this;
+    draft.RebuildCheck();
+    return draft.Check(img);
+}
+
+bool Scene::Check(const cv::Mat& img, std::optional<double> min_psnr) const {
+    if (!HasCheck() || !ContainsRegion(img, check.rect)) {
         return false;
     }
 
-    const auto roi = img(check_rect);
-    switch (check_method) {
+    const auto roi = img(check.rect);
+    switch (check.method) {
     case CheckMethod::Psnr:
-        return roi.type() == check_img_.type() && CalcSimilarity(roi, check_img_) >= min_psnr;
+        return roi.type() == check_img_.type() && CalcSimilarity(roi, check_img_) >= min_psnr.value_or(check.min_psnr);
     case CheckMethod::WhiteText: {
         constexpr double kMinOverlap = 0.75;
         const auto mask = WhiteTextMask(roi);
@@ -489,7 +469,7 @@ bool Scene::Check(const cv::Mat& img, double min_psnr) const {
     }
     case CheckMethod::Ocr:
         return NormalizeCheckText(RecognizeJapaneseTextLine(roi))
-            .contains(NormalizeCheckText(check_text));
+            .contains(NormalizeCheckText(check.text));
     case CheckMethod::Unknown:
         return false;
     }

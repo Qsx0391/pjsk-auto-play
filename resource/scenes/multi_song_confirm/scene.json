@@ -46,6 +46,8 @@
         ]
     },
     "check": {
+        "stable_ms": 800,
+        "min_psnr": 35.0,
         "height": 43,
         "width": 42,
         "x": 938,
@@ -79,5 +81,5 @@
     },
     "rects": {
     },
-    "version": 1
+    "version": 2
 }

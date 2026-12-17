@@ -1,6 +1,8 @@
 {
-    "version": 1,
+    "version": 2,
     "check": {
+        "stable_ms": 0,
+        "min_psnr": 35.0,
         "x": 470,
         "y": 340,
         "width": 340,

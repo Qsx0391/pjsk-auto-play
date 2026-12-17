@@ -1,4 +1,5 @@
 {
+  "version": 2,
   "buttons": {
     "solo_live": [
       710,
@@ -14,6 +15,8 @@
     ]
   },
   "check": {
+    "stable_ms": 800,
+    "min_psnr": 35.0,
     "x": 900,
     "y": 150,
     "width": 50,

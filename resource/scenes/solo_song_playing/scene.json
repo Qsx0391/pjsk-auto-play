@@ -1,4 +1,5 @@
 {
+  "version": 2,
   "buttons": {
     "exit": [
       1222,
@@ -13,6 +14,18 @@
     "hit_judgment": [
       607,
       403
+    ],
+    "note_check_top": [
+      640,
+      80
+    ],
+    "note_check_bottom": [
+      640,
+      270
+    ],
+    "note_entry": [
+      640,
+      150
     ]
   },
   "rects": {
@@ -26,9 +39,31 @@
     }
   },
   "check": {
+    "stable_ms": 0,
+    "min_psnr": 40.0,
     "x": 955,
     "y": 20,
     "width": 50,
     "height": 50
+  },
+  "areas": {
+    "track": [
+      [
+        610,
+        0
+      ],
+      [
+        669,
+        0
+      ],
+      [
+        1270,
+        720
+      ],
+      [
+        10,
+        720
+      ]
+    ]
   }
 }

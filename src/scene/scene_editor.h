@@ -11,6 +11,8 @@
 #include "scene/scenes.h"
 
 class QComboBox;
+class QSpinBox;
+class QDoubleSpinBox;
 class QListWidget;
 class QLabel;
 class QLineEdit;
@@ -81,6 +83,9 @@ private:
     QComboBox* scene_combo_ = nullptr;
     QComboBox* mode_combo_ = nullptr;
     QComboBox* check_method_combo_ = nullptr;
+    QDoubleSpinBox* psnr_spin_ = nullptr;
+    QSpinBox* stable_spin_ = nullptr;
+    QPushButton* test_button_ = nullptr;
     QLineEdit* check_text_edit_ = nullptr;
     QListWidget* items_list_ = nullptr;
     SceneCanvas* canvas_ = nullptr;

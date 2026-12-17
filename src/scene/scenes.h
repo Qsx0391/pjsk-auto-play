@@ -33,18 +33,25 @@ public:
 
     SceneId id = SceneId::Count;
     QString name;
-    std::chrono::milliseconds stable_for{800};
-    cv::Mat full_img;     // 完整截图（可能为空）
-    cv::Rect check_rect;  // 识别区域
-    CheckMethod check_method = CheckMethod::Psnr;
-    QString check_text;  // OCR 结果中必须包含的文字
+    cv::Mat full_img;
+
+    struct SceneCheckConfig {
+        CheckMethod method = CheckMethod::Psnr;
+        cv::Rect rect;
+        QString text;
+        static constexpr double MaxPsnr = 100.0;
+        double min_psnr = 35.0;
+        std::chrono::milliseconds stable_for{800};
+    };
+    SceneCheckConfig check;
 
     QHash<QString, std::optional<cv::Point>> points;
     QHash<QString, std::optional<cv::Point>> btns;
     QHash<QString, std::optional<cv::Rect>> rects;
     QHash<QString, std::optional<Area>> areas;
 
-    bool Check(const cv::Mat& img, double min_psnr = 35.0) const;
+    bool TestCheck(const cv::Mat& img) const;
+    bool Check(const cv::Mat& img, std::optional<double> min_psnr = std::nullopt) const;
     cv::Point GetPoint(SceneItem item) const;
     cv::Point GetButton(SceneItem item) const;
     cv::Rect GetRect(SceneItem item) const;
@@ -60,7 +67,6 @@ public:
 private:
     friend class Scenes;
 
-    double min_match_psnr_ = 35.0;
     cv::Mat check_img_;
     bool HasCheck() const;
     void RebuildCheck();

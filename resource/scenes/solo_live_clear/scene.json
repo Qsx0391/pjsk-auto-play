@@ -1,10 +1,13 @@
 {
+    "version": 2,
     "areas": {
     },
     "buttons": {
         "next": [1125, 667]
     },
     "check": {
+        "stable_ms": 200,
+        "min_psnr": 35.0,
         "height": 104,
         "width": 69,
         "x": 145,

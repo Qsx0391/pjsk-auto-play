@@ -1,4 +1,5 @@
 {
+    "version": 2,
     "areas": {
     },
     "buttons": {
@@ -8,6 +9,8 @@
         ]
     },
     "check": {
+        "stable_ms": 250,
+        "min_psnr": 35.0,
         "height": 23,
         "width": 24,
         "x": 992,
