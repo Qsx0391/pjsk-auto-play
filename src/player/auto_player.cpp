@@ -62,19 +62,19 @@ void AutoPlayer::MainLoop() {
         std::vector<SceneId> candidates;
         switch (mode_) {
         case PlayMode::kOnce:
-            candidates = {SceneId::MultiRoomDisbanded, SceneId::SoloSongPlaying, SceneId::MultiSongPlaying,
+            candidates = {SceneId::SoloSongPlaying, SceneId::MultiSongPlaying,
                           SceneId::SoloSongConfirm, SceneId::MultiSongConfirm,
                           SceneId::ChallengeSongConfirm};
             break;
         case PlayMode::kSolo:
             candidates = {SceneId::SoloSongPlaying, SceneId::SoloSongConfirm, SceneId::SoloSongChoosing,
-                          SceneId::MainMenu, SceneId::LiveMenu, SceneId::MemberMenu};
+                          SceneId::MainMenu, SceneId::LiveMenu};
             break;
         case PlayMode::kMulti:
-            candidates = {SceneId::MultiRoomDisbanded, SceneId::MultiSongPlaying,
+            candidates = {SceneId::MultiSongPlaying,
                           SceneId::MultiSongConfirm, SceneId::MultiModeChoosing,
                           SceneId::MultiSongChoosing, SceneId::MainMenu,
-                          SceneId::LiveMenu, SceneId::MemberMenu};
+                          SceneId::LiveMenu};
             break;
         }
 
@@ -85,8 +85,11 @@ void AutoPlayer::MainLoop() {
         const auto interrupted = [&] { return !running(); };
 
         std::uint64_t completed_rounds = 0;
-        const auto destinations = mode_ == PlayMode::kSolo
-            ? std::vector<SceneId>{} : std::vector{SceneId::MultiRoomDisbanded};
+        std::vector<SceneId> destinations;
+        if (mode_ != PlayMode::kSolo) {
+            destinations = {SceneId::MultiRoomDisbanded2, SceneId::MultiRoomDisbanded};
+            candidates.insert(candidates.begin(), destinations.begin(), destinations.end());
+        }
         const std::vector<SceneId> no_destinations;
         std::shared_ptr<const Scene> pending_scene;
         while (running()) {
@@ -117,12 +120,11 @@ void AutoPlayer::MainLoop() {
                 case SceneId::LiveMenu:
                     button = mode_ == PlayMode::kSolo ? SceneItem::SoloLive : SceneItem::MultiLive;
                     break;
-                case SceneId::MemberMenu:
-                    button = SceneItem::Exit;
-                    break;
+                case SceneId::MultiRoomDisbanded2:
                 case SceneId::MultiRoomDisbanded:
                     multi_sus_request_.reset();
-                    button = SceneItem::Exit;
+                    button = scene->id == SceneId::MultiRoomDisbanded2
+                        ? SceneItem::Confirm : SceneItem::Exit;
                     break;
                 case SceneId::SoloSongChoosing:
                     button = SceneItem::Confirm;
@@ -226,7 +228,8 @@ void AutoPlayer::MainLoop() {
                     if (button) {
                         tap = [&] { touch_.TouchTap(scene->GetButton(*button)); };
                     }
-                    const auto& exit_destinations = scene->id == SceneId::MultiRoomDisbanded
+                    const auto& exit_destinations = (scene->id == SceneId::MultiRoomDisbanded ||
+                                                     scene->id == SceneId::MultiRoomDisbanded2)
                         ? no_destinations : destinations;
                     SceneExitResult result;
                     do {

@@ -1,25 +1,31 @@
 {
-  "version": 2,
-  "buttons": {
-    "solo_live": [
-      710,
-      262
-    ],
-    "multi_live": [
-      910,
-      268
-    ],
-    "challenge_live": [
-      771,
-      387
-    ]
-  },
-  "check": {
-    "stable_ms": 800,
-    "min_psnr": 35.0,
-    "x": 900,
-    "y": 150,
-    "width": 50,
-    "height": 50
-  }
+    "areas": {
+    },
+    "buttons": {
+        "challenge_live": [
+            771,
+            387
+        ],
+        "multi_live": [
+            910,
+            268
+        ],
+        "solo_live": [
+            710,
+            262
+        ]
+    },
+    "check": {
+        "height": 50,
+        "min_psnr": 35,
+        "stable_ms": 250,
+        "width": 50,
+        "x": 900,
+        "y": 150
+    },
+    "points": {
+    },
+    "rects": {
+    },
+    "version": 2
 }

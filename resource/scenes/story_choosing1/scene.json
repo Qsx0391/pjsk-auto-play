@@ -8,9 +8,10 @@
         ]
     },
     "check": {
-        "stable_ms": 250,
-        "min_psnr": 35.0,
         "height": 15,
+        "method": "white_text",
+        "min_psnr": 35,
+        "stable_ms": 250,
         "width": 147,
         "x": 1020,
         "y": 97

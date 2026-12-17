@@ -11,7 +11,6 @@ enum class SceneId {
     ChallengeSongConfirm,
     LiveMenu,
     MainMenu,
-    MemberMenu,
     MultiModeChoosing,
     MultiSongConfirm,
     MultiSongChoosing,
@@ -19,7 +18,7 @@ enum class SceneId {
     SoloSongConfirm,
     SoloSongChoosing,
     SoloSongPlaying,
-    EventChoosing,
+    StoryEventChoosing,
     StoryChoosing1,
     StoryChoosing2,
     StoryConfirm,
@@ -28,6 +27,7 @@ enum class SceneId {
     SoloLiveClear,
     MultiLiveClear,
     MultiRoomDisbanded,
+    MultiRoomDisbanded2,
     Count
 };
 
@@ -35,7 +35,6 @@ enum class SceneItem {
     AppendStatus,
     Bonus,
     ChallengeLive,
-    Choose,
     Confirm,
     Difficulty,
     Easy,

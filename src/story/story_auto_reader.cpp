@@ -218,7 +218,7 @@ bool StoryAutoReader::ReadStory(bool retry_confirmation) {
         frame_ = screen_.GetFrame().img;
         auto scene = Scenes::MatchScene(
             {SceneId::StoryReward, SceneId::StoryChoosing1,
-             SceneId::StoryChoosing2, SceneId::EventChoosing}, frame_);
+             SceneId::StoryChoosing2, SceneId::StoryEventChoosing}, frame_);
         if (!scene) {
             scene = Scenes::MatchScene({SceneId::StoryConfirm}, frame_, 40.0);
         }
@@ -234,7 +234,7 @@ bool StoryAutoReader::ReadStory(bool retry_confirmation) {
         if (scene && IsStoryList(scene->id)) {
             return true;
         }
-        if (scene && scene->id == SceneId::EventChoosing) {
+        if (scene && scene->id == SceneId::StoryEventChoosing) {
             spdlog::warn("Auto read returned to event selection during reading");
             return false;
         }
@@ -264,7 +264,7 @@ bool StoryAutoReader::ReadStory(bool retry_confirmation) {
 void StoryAutoReader::ReadStories() {
     const std::vector<SceneId> scenes{
         SceneId::StoryReward, SceneId::StoryConfirm, SceneId::StoryChoosing1,
-        SceneId::StoryChoosing2, SceneId::EventChoosing, SceneId::StoryReading};
+        SceneId::StoryChoosing2, SceneId::StoryEventChoosing, SceneId::StoryReading};
     Milliseconds recognition_timeout = 5s;
     std::uint64_t completed_rounds = 0;
     while (InterruptibleWait(run_flag_)) {
@@ -279,7 +279,7 @@ void StoryAutoReader::ReadStories() {
         bool opened = true;
         bool retry_confirmation = false;
         switch (scene->id) {
-        case SceneId::EventChoosing:
+        case SceneId::StoryEventChoosing:
             if (!Navigate(*scene, SceneItem::Confirm)) {
                 return;
             }
@@ -300,7 +300,7 @@ void StoryAutoReader::ReadStories() {
             return;
         }
         const auto returned = WaitForScene(
-            {SceneId::StoryChoosing1, SceneId::StoryChoosing2, SceneId::EventChoosing},
+            {SceneId::StoryChoosing1, SceneId::StoryChoosing2, SceneId::StoryEventChoosing},
             kNavigationTimeout);
         if (!returned ||
             (IsStoryList(returned->id) && !Navigate(*returned, SceneItem::Exit))) {

@@ -12,9 +12,9 @@
         ]
     },
     "check": {
-        "stable_ms": 800,
-        "min_psnr": 35.0,
         "height": 35,
+        "min_psnr": 35,
+        "stable_ms": 250,
         "width": 35,
         "x": 25,
         "y": 25

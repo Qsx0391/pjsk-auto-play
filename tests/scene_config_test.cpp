@@ -46,4 +46,22 @@ int main(int argc, char** argv) {
             "match threshold");
     scene.check.min_psnr = 35;
     Require(scene.TestCheck(frame) && !stored->Check(frame), "isolated draft");
+
+    if (argc == 2) {
+        Require(qputenv("PJSH_SCENES_DIR", app.arguments().at(1).toUtf8()), "fixture directory");
+        Scenes::Reload();
+        const auto popup = Scenes::GetScene(SceneId::MultiRoomDisbanded2);
+        Require(popup->GetButton(SceneItem::Confirm) == cv::Point(640, 424), "popup OK");
+        for (const auto& definition : GetSceneDefinitions()) {
+            const auto sample = Scenes::GetScene(definition.id);
+            const auto match = Scenes::MatchScene(
+                {SceneId::MultiRoomDisbanded2, SceneId::MultiRoomDisbanded}, sample->full_img);
+            if (sample->id == SceneId::MultiRoomDisbanded2 ||
+                sample->id == SceneId::MultiRoomDisbanded) {
+                Require(match && match->id == sample->id, "wrong disband scene");
+            } else {
+                Require(!match, "false disband detection");
+            }
+        }
+    }
 }

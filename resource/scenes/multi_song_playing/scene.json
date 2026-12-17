@@ -1,69 +1,69 @@
 {
-  "version": 2,
-  "buttons": {
-    "exit": [
-      1222,
-      54
-    ]
-  },
-  "points": {
-    "hp": [
-      1015,
-      52
-    ],
-    "hit_judgment": [
-      607,
-      403
-    ],
-    "note_check_top": [
-      640,
-      80
-    ],
-    "note_check_bottom": [
-      640,
-      270
-    ],
-    "note_entry": [
-      640,
-      150
-    ]
-  },
-  "rects": {
-    "hit_line": {
-      "tl": [
-        158,
-        546
-      ],
-      "width": 962,
-      "height": 48
-    }
-  },
-  "check": {
-    "stable_ms": 0,
-    "min_psnr": 40.0,
-    "x": 955,
-    "y": 25,
-    "width": 50,
-    "height": 50
-  },
-  "areas": {
-    "track": [
-      [
-        610,
-        0
-      ],
-      [
-        669,
-        0
-      ],
-      [
-        1270,
-        720
-      ],
-      [
-        10,
-        720
-      ]
-    ]
-  }
+    "areas": {
+        "track": [
+            [
+                610,
+                0
+            ],
+            [
+                669,
+                0
+            ],
+            [
+                1270,
+                720
+            ],
+            [
+                10,
+                720
+            ]
+        ]
+    },
+    "buttons": {
+        "exit": [
+            1222,
+            54
+        ]
+    },
+    "check": {
+        "height": 50,
+        "min_psnr": 40,
+        "stable_ms": 100,
+        "width": 50,
+        "x": 955,
+        "y": 25
+    },
+    "points": {
+        "hit_judgment": [
+            607,
+            403
+        ],
+        "hp": [
+            1015,
+            52
+        ],
+        "note_check_bottom": [
+            640,
+            270
+        ],
+        "note_check_top": [
+            640,
+            80
+        ],
+        "note_entry": [
+            640,
+            150
+        ]
+    },
+    "rects": {
+        "hit_line": {
+            "height": 48,
+            "tl": [
+                158,
+                546
+            ],
+            "width": 962
+        }
+    },
+    "version": 2
 }

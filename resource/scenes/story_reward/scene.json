@@ -1,5 +1,4 @@
 {
-    "version": 2,
     "areas": {
     },
     "buttons": {
@@ -9,9 +8,9 @@
         ]
     },
     "check": {
-        "stable_ms": 250,
-        "min_psnr": 35.0,
         "height": 23,
+        "min_psnr": 35,
+        "stable_ms": 250,
         "width": 24,
         "x": 992,
         "y": 29
@@ -19,5 +18,6 @@
     "points": {
     },
     "rects": {
-    }
+    },
+    "version": 2
 }

@@ -146,6 +146,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 MainWindow::~MainWindow() = default;
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    DisplayManager::StopDisplay();
     if (auto_player_) {
         auto_player_->Stop();
     }
@@ -332,7 +333,7 @@ void MainWindow::SetupUi() {
     auto* song_choice_layout = new QHBoxLayout;
     multi_song_choice_combo_ = new NoWheelWidget<QComboBox>(this);
     multi_song_choice_combo_->addItem("随机选取", GetSceneItemName(SceneItem::Random));
-    multi_song_choice_combo_->addItem("确定当前歌曲", GetSceneItemName(SceneItem::Choose));
+    multi_song_choice_combo_->addItem("确定当前歌曲", GetSceneItemName(SceneItem::Confirm));
     addLabelAndCombo(song_choice_layout, "歌曲选择：", multi_song_choice_combo_);
     multi_group_layout->addLayout(song_choice_layout);
 
@@ -492,7 +493,7 @@ void MainWindow::CreateConnections() {
     connect(img_show_checkbox_, &QCheckBox::toggled, this,
             &MainWindow::OnImgShowChanged);
     connect(&DisplayManager::Instance(), &DisplayManager::displayOff, this,
-            [this] { img_show_checkbox_->setChecked(false); }, Qt::QueuedConnection);
+            [this] { img_show_checkbox_->setChecked(false); });
 
     connect(log_level_combo_,
             QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -569,8 +570,8 @@ PlayConfig MainWindow::GetPlayConfig() const {
     pc.record_touch_log = touch_log_checkbox_->isChecked();
     pc.loop_count = play_loop_count_spin_->value();
     pc.multi_song_choice_button =
-        multi_song_choice_combo_->currentData().toString() == GetSceneItemName(SceneItem::Choose)
-            ? SceneItem::Choose
+        multi_song_choice_combo_->currentData().toString() == GetSceneItemName(SceneItem::Confirm)
+            ? SceneItem::Confirm
             : SceneItem::Random;
     const auto difficulty = static_cast<SongDifficulty>(multi_max_diff_combo_->currentData().toInt());
     switch (multi_mode_combo_->currentIndex()) {

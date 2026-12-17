@@ -2,12 +2,15 @@
     "areas": {
     },
     "buttons": {
-        "next": [1125, 667]
+        "next": [
+            1125,
+            667
+        ]
     },
     "check": {
-        "stable_ms": 200,
-        "min_psnr": 35.0,
         "height": 106,
+        "min_psnr": 35,
+        "stable_ms": 250,
         "width": 69,
         "x": 129,
         "y": 215

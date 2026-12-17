@@ -1,18 +1,24 @@
 {
-    "version": 2,
-    "check": {
-        "stable_ms": 0,
-        "min_psnr": 35.0,
-        "x": 470,
-        "y": 340,
-        "width": 340,
-        "height": 42,
-        "method": "white_text"
+    "areas": {
     },
     "buttons": {
-        "exit": [42, 42]
+        "exit": [
+            1153,
+            677
+        ]
     },
-    "points": {},
-    "rects": {},
-    "areas": {}
+    "check": {
+        "height": 21,
+        "method": "white_text",
+        "min_psnr": 35,
+        "stable_ms": 250,
+        "width": 315,
+        "x": 483,
+        "y": 350
+    },
+    "points": {
+    },
+    "rects": {
+    },
+    "version": 2
 }
