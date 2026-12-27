@@ -100,6 +100,24 @@ void TestDrift(int direction) {
     }
     Check(sync.Correction() == direction * 27ms, "drift correction and dead zone");
 }
+
+void TestSlip(Milliseconds slip, bool repeating) {
+    auto score = Chart();
+    const auto lane = [&](int i) { return repeating ? 2 : i * i % 11; };
+    for (int i = 2; i <= 20; ++i)
+        score.notes.emplace(i, MMW::Note(MMW::NoteType::Tap, 240 + i * 240, lane(i), 2));
+    SusVisualSync sync(score, line);
+    FrameAt(sync, 1200ms, 300ms, 100);
+    FrameAt(sync, 1220ms, 280ms, 110);
+    for (int i = 2; i <= 20; ++i) {
+        const auto capture = 950ms + i * 250ms + (i > 8 ? slip : 0ms);
+        const int x = (lane(i) + 1) * 100;
+        FrameAt(sync, capture, 300ms, 100, x);
+        FrameAt(sync, capture + 20ms, 280ms, 110, x);
+        if (i == 8) Check(sync.Correction() == 0ms, "no slip yet");
+    }
+    Check(sync.Correction() == (repeating ? 0ms : slip), "slip recovery");
+}
 } // namespace
 
 int main() {
@@ -109,6 +127,9 @@ int main() {
         TestSpeed();
         TestDrift(1);
         TestDrift(-1);
+        TestSlip(150ms, false);
+        TestSlip(-150ms, false);
+        TestSlip(125ms, true);
         std::cout << "SUS visual sync checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

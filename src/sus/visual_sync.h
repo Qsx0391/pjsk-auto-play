@@ -43,6 +43,17 @@ private:
         Milliseconds offset;
         double rate;
     };
+    // A note followed down the track, with every chart origin that would explain it.
+    struct Sighting {
+        NoteColor color;
+        int x;
+        TimePoint arrival;
+        int row;
+        bool confirmed;
+        std::vector<TimePoint> origins;
+    };
+    bool Follow(const Note& note, std::vector<TimePoint> origins);
+    std::optional<TimePoint> FindSlippedOrigin() const;
     const MikuMikuWorld::Score& score_;
     HorizontalSegment line_;
     std::vector<Anchor> anchors_;
@@ -58,6 +69,7 @@ private:
     std::deque<Milliseconds> history_;
     double filtered_ms_ = 0;
     TimePoint last_sample_{};
+    std::deque<Sighting> sightings_;
 };
 
 } // namespace psh
