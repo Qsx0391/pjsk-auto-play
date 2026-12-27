@@ -8,15 +8,6 @@ bool ColorSimilar(const cv::Vec3b& c1, const cv::Vec3b& c2, int delta) {
            (std::abs(c1[2] - c2[2]) <= delta);
 }
 
-cv::Mat CreateMask(const cv::Mat& img, const cv::Scalar& color, int delta) {
-    double d = static_cast<double>(delta);
-    cv::Scalar lower = color - cv::Scalar{d, d, d};
-    cv::Scalar upper = color + cv::Scalar{d, d, d};
-    cv::Mat mask;
-    cv::inRange(img, lower, upper, mask);
-    return mask;
-}
-
 double CalcSimilarity(const cv::Mat& img1, const cv::Mat& img2) {
     CV_Assert(img1.size() == img2.size() && img1.type() == img2.type());
 

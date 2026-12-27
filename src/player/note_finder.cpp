@@ -4,20 +4,63 @@
 #include <array>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 
 #include "common/cv_utils.h"
 #include "scene/scenes.h"
 
 namespace {
 
-constexpr int kTapColorDelta = 6;
+constexpr int kNoteColorDelta = 6;
+constexpr int kFrictionColorDelta = 16;
 
-const std::array<cv::Vec3b, static_cast<int>(psh::NoteColor::Count)> kNoteColors = {
-	cv::Vec3b{255, 243, 243}, // Blue
-	cv::Vec3b{251, 255, 243}, // Green
-	cv::Vec3b{247, 239, 255}, // Red
-	cv::Vec3b{203, 251, 255}  // Yellow
+// Bar colors in BGR, shaded between a top and a bottom color.
+struct Fill {
+    cv::Vec3b low;
+    cv::Vec3b high;
+
+    explicit Fill(const cv::Vec3b& flat) : low(flat), high(flat) {}
+    Fill(const cv::Vec3b& top, const cv::Vec3b& bottom) {
+        for (int i = 0; i < 3; ++i) std::tie(low[i], high[i]) = std::minmax(top[i], bottom[i]);
+    }
 };
+
+using FillTable = std::array<std::vector<Fill>, static_cast<int>(psh::NoteColor::Count)>;
+
+// The game has two note skins. Where they differ, the pill skin comes first.
+const FillTable kNoteFills = {{
+    {Fill{{255, 243, 243}}, Fill{{255, 230, 236}, {255, 243, 224}}}, // Blue
+    {Fill{{251, 255, 243}}, Fill{{247, 253, 218}, {234, 253, 218}}}, // Green
+    {Fill{{247, 239, 255}}},                                         // Red
+    {Fill{{203, 251, 255}}},                                         // Yellow
+}};
+
+const FillTable kFrictionFills = {{
+    {},                                                              // Blue
+    {Fill{{188, 252, 5}}, Fill{{180, 240, 98}, {160, 240, 113}}},    // Green
+    {Fill{{213, 175, 253}}, Fill{{192, 162, 255}, {214, 154, 255}}}, // Red
+    {Fill{{63, 194, 254}}, Fill{{129, 211, 254}, {137, 229, 254}}},  // Yellow
+}};
+
+bool Matches(const FillTable& table, psh::NoteColor note, const cv::Vec3b& color, int delta) {
+    const auto& fills = table[static_cast<int>(note)];
+    return std::any_of(fills.begin(), fills.end(), [&](const Fill& fill) {
+        for (int i = 0; i < 3; ++i) {
+            if (color[i] < fill.low[i] - delta || color[i] > fill.high[i] + delta) return false;
+        }
+        return true;
+    });
+}
+
+cv::Mat CreateMask(const cv::Mat& img, const std::vector<Fill>& fills, int delta) {
+    const auto margin = cv::Scalar::all(delta);
+    cv::Mat mask = cv::Mat::zeros(img.size(), CV_8U), part;
+    for (const auto& fill : fills) {
+        cv::inRange(img, cv::Scalar(fill.low) - margin, cv::Scalar(fill.high) + margin, part);
+        mask |= part;
+    }
+    return mask;
+}
 
 cv::Point CenterOf(const cv::Rect &rect) { return (rect.tl() + rect.br()) / 2; }
 
@@ -31,16 +74,16 @@ std::optional<NoteColor> FrictionColor(const cv::Vec3b* row, int x, int radius) 
     // A simultaneous tap can cover the colored bar, leaving only the diamond.
     NoteColor color;
     bool overlay = false;
-    if (ColorSimilar(left, {188, 252, 5}, 40)) {
+    if (Matches(kFrictionFills, NoteColor::Green, left, kFrictionColorDelta)) {
         color = NoteColor::Green;
-    } else if (ColorSimilar(left, {63, 194, 254}, 32)) {
+    } else if (Matches(kFrictionFills, NoteColor::Yellow, left, kFrictionColorDelta)) {
         color = NoteColor::Yellow;
-    } else if (ColorSimilar(left, {213, 175, 253}, 28)) {
+    } else if (Matches(kFrictionFills, NoteColor::Red, left, kFrictionColorDelta)) {
         color = NoteColor::Red;
-    } else if (ColorSimilar(left, kNoteColors[static_cast<int>(NoteColor::Blue)], 16)) {
+    } else if (Matches(kNoteFills, NoteColor::Blue, left, kNoteColorDelta)) {
         color = NoteColor::Red;
         overlay = true;
-    } else if (ColorSimilar(left, kNoteColors[static_cast<int>(NoteColor::Yellow)], 16)) {
+    } else if (Matches(kNoteFills, NoteColor::Yellow, left, kNoteColorDelta)) {
         color = NoteColor::Yellow;
         overlay = true;
     } else {
@@ -61,8 +104,9 @@ std::optional<NoteColor> FrictionColor(const cv::Vec3b* row, int x, int radius) 
     }
     if (overlay && color == NoteColor::Red && bright > radius * 0.75) return std::nullopt;
     if (color == NoteColor::Red && !overlay &&
-        (!ColorSimilar(row[x - radius * 3 / 2], {213, 175, 253}, 20) ||
-         !ColorSimilar(row[x + radius * 3 / 2], {213, 175, 253}, 20))) return std::nullopt;
+        (!Matches(kFrictionFills, color, row[x - radius * 3 / 2], kFrictionColorDelta) ||
+         !Matches(kFrictionFills, color, row[x + radius * 3 / 2], kFrictionColorDelta)))
+        return std::nullopt;
     if (color == NoteColor::Yellow && !overlay &&
         !ColorSimilar(row[x + radius * 3 / 2], left, 30)) return std::nullopt;
     return color;
@@ -202,15 +246,15 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
     frame.img(check_area_).copyTo(check_img, check_mask_);
     std::vector<std::pair<NoteColor, std::vector<Note>>> ret;
 
-    for (int i = 0; i < kNoteColors.size(); ++i) {
+    for (int i = 0; i < kNoteFills.size(); ++i) {
         NoteColor color_enum = static_cast<NoteColor>(i);
-        const cv::Scalar &color = kNoteColors[i];
 
         std::vector<Note> notes;
-        cv::Mat mask = CreateMask(check_img, color, kTapColorDelta);
-        // A compressed frame can split a note's horizontal highlight.
+        cv::Mat mask = CreateMask(check_img, kNoteFills[i], kNoteColorDelta);
+        // A compressed frame can split a note's horizontal highlight. Bars side by side
+        // near the top are only 4 px apart, so bridge smaller gaps.
         static const cv::Mat horizontal_kernel =
-            cv::getStructuringElement(cv::MORPH_RECT, {5, 1});
+            cv::getStructuringElement(cv::MORPH_RECT, {3, 1});
         cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, horizontal_kernel);
         if (color_enum == NoteColor::Yellow) {
             // A gold diamond over a tap splits its highlight. Bridge only gaps
@@ -226,8 +270,10 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
             }
             cv::Point pos = CenterOf(box);
             const auto line = TrackLineOf(pos.y);
+            const double pitch = line.length / 12.0;
             const int projected_width = box.width * hit_line_.length / line.length;
-            if (projected_width < kMinNoteWidth || box.height < 2) {
+            // Simultaneous-note lines and hold path nodes are thinner than a bar.
+            if (projected_width < kMinNoteWidth || box.height < 0.25 * pitch) {
                 continue;
             }
             if (box.width < 2 * box.height &&
@@ -244,7 +290,7 @@ std::vector<std::pair<NoteColor, std::vector<Note>>> NoteFinder::FindAllNotes(
             note.hit_width   = projected_width;
             note.is_slide    = color_enum == NoteColor::Red ||
                 (color_enum == NoteColor::Yellow &&
-                 HasGoldArrow(frame.img, pos.x, pos.y, line.length / 12.0));
+                 HasGoldArrow(frame.img, pos.x, pos.y, pitch));
             note.hold        = FindHoldType(frame, note);
             // clang-format on
             notes.push_back(note);
