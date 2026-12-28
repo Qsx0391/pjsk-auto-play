@@ -48,6 +48,7 @@ enum class SceneItem {
     HitJudgment,
     HitLine,
     Hp,
+    Jacket,
     Live,
     Master,
     MasterStatus,
