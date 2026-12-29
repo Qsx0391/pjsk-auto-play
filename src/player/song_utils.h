@@ -15,6 +15,7 @@
 namespace psh {
 
 cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area);
+cv::Mat GetJacketImg(const cv::Mat& img, const Scene::Area& area);
 
 MultiSongLevels ReadMultiSongLevels(const cv::Mat& img);
 MultiSongLevels LevelsFromMap(const QHash<QString, SongLevel>& levels);

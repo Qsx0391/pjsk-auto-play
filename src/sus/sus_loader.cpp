@@ -69,13 +69,36 @@ bool LevelsMatch(const SusLoader::SongInfo& song,
         if (expected.number != it.value().number ||
             (expected.is_plus.has_value() && it.value().is_plus.has_value() &&
              expected.is_plus != it.value().is_plus)) {
-            spdlog::warn("SusLoader: rejected {}: {} level is {}, screenshot shows {}",
+            spdlog::warn("SusLoader: {} {} level is {}, screenshot shows {}",
                          song.title.toStdString(), it.key().toStdString(),
                          expected.ToString().toStdString(), it.value().ToString().toStdString());
             return false;
         }
     }
     return true;
+}
+
+// 缩小后只比配色和构图。上缘可能盖着联动横幅，下缘可能盖着通关图标，左右边缘会混入背景，只取中间
+double JacketSimilarity(const cv::Mat& screenshot, const cv::Mat& jacket) {
+    const cv::Size size(16, 16);
+    const cv::Rect visible(1, 2, 14, 11);
+    cv::Mat a, b, similarity;
+    cv::resize(screenshot, a, size, 0, 0, cv::INTER_AREA);
+    cv::resize(jacket, b, size, 0, 0, cv::INTER_AREA);
+    cv::matchTemplate(a(visible), b(visible), similarity, cv::TM_CCOEFF_NORMED);
+    return similarity.at<float>(0);
+}
+
+QNetworkRequest MakeRequest(const QUrl& url, std::chrono::milliseconds timeout) {
+    QNetworkRequest req(url);
+    // storage.sekai.best 要求 UA 以 Mozilla/5.0 开头且带 Accept（Qt 默认不发送），否则返回 403
+    req.setHeader(QNetworkRequest::UserAgentHeader,
+                  QStringLiteral("Mozilla/5.0 pjsk-auto-play/1.0"));
+    req.setRawHeader("Accept", "*/*");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(timeout);
+    return req;
 }
 
 } // namespace
@@ -103,32 +126,22 @@ void SusLoader::LoadSusByName(const QString& song_name,
 }
 
 std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusByImg(
-    const cv::Mat& song_name_img, const QString& difficulty, bool force_download,
-    bool exact_match) {
+    const cv::Mat& song_name_img, const cv::Mat& jacket_img, const QString& difficulty) {
     auto& inst = Instance();
-    return inst.StartLoad([&inst, song_name_img, difficulty, force_download,
-                           exact_match]() -> std::shared_ptr<SusResult> {
-        const QString song_name = ExtractSongNameFromImage(song_name_img);
-        if (song_name.isEmpty()) {
-            spdlog::error("SusLoader: OCR failed to extract song name");
-            return nullptr;
-        }
-        return inst.LoadSusImpl(song_name, difficulty, force_download, exact_match);
+    return inst.StartLoad([&inst, song_name_img, jacket_img,
+                           difficulty]() -> std::shared_ptr<SusResult> {
+        const auto song = inst.FindSong(ExtractSongNameFromImage(song_name_img), difficulty,
+                                        false, {}, jacket_img);
+        return song ? inst.LoadChartImpl(*song, difficulty, false) : nullptr;
     });
 }
 
 std::optional<SusLoader::SongInfo> SusLoader::IdentifySong(
-    const cv::Mat& song_name_img, const DifficultyLevels& observed_levels) {
-    if (observed_levels.isEmpty()) {
-        spdlog::warn("SusLoader: no multiplayer levels available to verify song");
-        return std::nullopt;
-    }
-    const QString song_name = ExtractSongNameFromImage(song_name_img);
-    if (song_name.isEmpty()) {
-        spdlog::error("SusLoader: OCR failed to extract song name");
-        return std::nullopt;
-    }
-    return Instance().FindSong(song_name, {}, false, observed_levels);
+    const cv::Mat& song_name_img, const cv::Mat& jacket_img,
+    const DifficultyLevels& observed_levels) {
+    // 多人只会选基本难度，排除同名同封面但只有 APPEND 的曲目
+    return Instance().FindSong(ExtractSongNameFromImage(song_name_img), QStringLiteral("easy"),
+                               false, observed_levels, jacket_img);
 }
 
 std::shared_future<std::shared_ptr<SusLoader::SusResult>> SusLoader::LoadSusBySong(
@@ -193,13 +206,13 @@ std::shared_ptr<SusLoader::SusResult> SusLoader::GetSus() {
     return inst.sus_;
 }
 
-void SusLoader::GetSongs(bool force_refresh) {
+bool SusLoader::GetSongs(bool force_refresh) {
     if (!force_refresh) {
         std::lock_guard lock(songs_mutex_);
         if (songs_.empty()) {
             LoadSongsCache();
         }
-        return;
+        return true;
     }
 
     // 避免同时刷新时旧数据覆盖新数据
@@ -207,12 +220,13 @@ void SusLoader::GetSongs(bool force_refresh) {
     auto fetched = FetchSongsFromRemote();
     if (fetched.empty()) {
         spdlog::warn("SusLoader: failed to refresh songs cache");
-        return;
+        return false;
     }
     std::lock_guard lock(songs_mutex_);
     songs_ = std::move(fetched);
     SaveSongsCache();
     spdlog::info("SusLoader: songs cache refreshed, count={}", songs_.size());
+    return true;
 }
 
 QString SusLoader::SongsCacheFilePath() {
@@ -221,6 +235,10 @@ QString SusLoader::SongsCacheFilePath() {
         return QDir(env).filePath(QStringLiteral("songs_cache.json"));
     }
     return kDefaultSongsCache;
+}
+
+QString SusLoader::HttpCacheDir() {
+    return QFileInfo(SongsCacheFilePath()).dir().filePath(QStringLiteral("http"));
 }
 
 QString SusLoader::ChartsDir() {
@@ -333,17 +351,14 @@ void SusLoader::SaveSongsCache() {
 
 std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
     std::vector<SongInfo> result;
-    // 找歌会等待刷新，没响应要尽快放弃
-    constexpr auto kTimeout = std::chrono::seconds{3};
-    const QString http_cache_dir =
-        QFileInfo(SongsCacheFilePath()).dir().filePath(QStringLiteral("http"));
+    const QString http_cache_dir = HttpCacheDir();
     const QByteArray musics_data = FetchUrlWithRetry(
-        QUrl(kSekaiViewerDb + QStringLiteral("/musics.json")), kTimeout, http_cache_dir);
+        QUrl(kSekaiViewerDb + QStringLiteral("/musics.json")), kLookupTimeout, http_cache_dir);
     if (musics_data.isEmpty()) {
         return result;
     }
     const QByteArray diffs_data = FetchUrlWithRetry(
-        QUrl(kSekaiViewerDb + QStringLiteral("/musicDifficulties.json")), kTimeout,
+        QUrl(kSekaiViewerDb + QStringLiteral("/musicDifficulties.json")), kLookupTimeout,
         http_cache_dir);
 
     QJsonParseError err{};
@@ -386,6 +401,37 @@ std::vector<SusLoader::SongInfo> SusLoader::FetchSongsFromRemote() {
         }
     }
     return result;
+}
+
+std::vector<cv::Mat> SusLoader::FetchJackets(const std::vector<int>& song_ids) const {
+    std::vector<cv::Mat> jackets(song_ids.size());
+    QNetworkAccessManager mgr;
+    auto* cache = new QNetworkDiskCache(&mgr);
+    cache->setCacheDirectory(HttpCacheDir());
+    mgr.setCache(cache);
+    QEventLoop loop;
+    auto pending = song_ids.size();
+    const std::function<void(std::size_t, const QString&)> fetch = [&](std::size_t i,
+                                                                       const QString& host) {
+        const QUrl url(host + QStringLiteral("/thumbnail/music_jacket/jacket_s_%1.webp")
+                                  .arg(song_ids[i], 3, 10, QLatin1Char('0')));
+        auto* reply = mgr.get(MakeRequest(url, kLookupTimeout));
+        QObject::connect(reply, &QNetworkReply::finished, &loop, [&, reply, i, host] {
+            if (reply->error() != QNetworkReply::NoError && host != kSekaiAssetsMirror) {
+                fetch(i, kSekaiAssetsMirror);
+                return;
+            }
+            const QByteArray data = reply->readAll();
+            if (reply->error() == QNetworkReply::NoError && !data.isEmpty()) {
+                jackets[i] = cv::imdecode(
+                    std::vector<uchar>(data.begin(), data.end()), cv::IMREAD_COLOR);
+            }
+            if (--pending == 0) loop.quit();
+        });
+    };
+    for (std::size_t i = 0; i < song_ids.size(); ++i) fetch(i, kSekaiAssets);
+    if (pending > 0) loop.exec();
+    return jackets;
 }
 
 QString SusLoader::GetChartData(int song_id, const QString& difficulty) {
@@ -487,12 +533,17 @@ double SusLoader::CalculateSimilarity(const QString& query,
 }
 
 std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
-    const QString& song_name, bool exact_match) {
+    const QString& song_name, const QString& difficulty, bool exact_match, std::size_t limit) {
     GetSongs(false);
     std::vector<SongInfo> songs;
     {
         std::lock_guard lock(songs_mutex_);
-        songs = songs_;
+        std::copy_if(songs_.begin(), songs_.end(), std::back_inserter(songs),
+                     [&](const SongInfo& s) {
+                         return difficulty.isEmpty() ||
+                                std::find(s.difficulties.begin(), s.difficulties.end(),
+                                          difficulty) != s.difficulties.end();
+                     });
     }
     std::vector<std::pair<SongInfo, double>> scored;
 
@@ -519,7 +570,7 @@ std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
                         ? CalculateSimilarity(song_name, s.title, true)
                         : CalculateSimilarity(song_name, s.title, false);
                 pq.emplace(sim, s);
-                if (pq.size() > 5) pq.pop();
+                if (pq.size() > limit) pq.pop();
             }
 
             std::vector<std::pair<SongInfo, double>> topk;
@@ -544,51 +595,83 @@ std::vector<std::pair<SusLoader::SongInfo, double>> SusLoader::SearchSongByName(
 std::shared_ptr<SusLoader::SusResult> SusLoader::LoadSusImpl(
     const QString& song_name, const QString& difficulty, bool force_download,
     bool exact_match) {
-    const auto selected = FindSong(song_name, difficulty, exact_match, {});
+    const auto selected = FindSong(song_name, difficulty, exact_match);
     if (!selected) {
         return nullptr;
     }
     return LoadChartImpl(*selected, difficulty, force_download);
 }
 
+SusLoader::JacketMatch SusLoader::MatchJacket(
+    const cv::Mat& jacket_img, std::vector<std::pair<SongInfo, double>>& matches) const {
+    constexpr double kSameJacket = 0.9;
+    std::vector<int> ids;
+    for (const auto& [song, sim] : matches) ids.push_back(song.id);
+    const auto jackets = FetchJackets(ids);
+
+    auto same = matches.end();
+    double best = kSameJacket;
+    for (std::size_t i = 0; i < jackets.size(); ++i) {
+        const double score = jackets[i].empty() ? 0.0 : JacketSimilarity(jacket_img, jackets[i]);
+        if (score > best) {
+            same = matches.begin() + i;
+            best = score;
+        }
+    }
+    if (same != matches.end()) {
+        std::rotate(matches.begin(), same, same + 1);
+        return JacketMatch::Same;
+    }
+    return !jackets.empty() && jackets.front().empty() ? JacketMatch::Unknown
+                                                       : JacketMatch::Different;
+}
+
 std::optional<SusLoader::SongInfo> SusLoader::FindSong(
     const QString& song_name, const QString& difficulty, bool exact_match,
-    const DifficultyLevels& observed_levels) {
-    // 搜索歌曲
-    auto matches = SearchSongByName(song_name, exact_match);
+    const DifficultyLevels& observed_levels, const cv::Mat& jacket_img) {
+    std::vector<std::pair<SongInfo, double>> matches;
+    auto jacket = JacketMatch::Unknown;
     const auto is_confirmed = [&] {
-        if (matches.empty()) return false;
+        if (matches.empty() || jacket == JacketMatch::Different) return false;
         const auto& [song, sim] = matches.front();
-        if (!observed_levels.isEmpty()) return LevelsMatch(song, observed_levels);
-        const auto& diffs = song.difficulties;
-        return sim == 1.0 && (difficulty.isEmpty() ||
-                              std::find(diffs.begin(), diffs.end(), difficulty) != diffs.end());
+        return LevelsMatch(song, observed_levels) &&
+               (jacket == JacketMatch::Same || !observed_levels.isEmpty() || sim == 1.0);
     };
-    // 可能是新歌、追加难度或等级改动
+    const auto search = [&](std::size_t limit) {
+        matches = SearchSongByName(song_name, difficulty, exact_match, limit);
+        jacket = JacketMatch::Unknown;
+        // 歌名完全一致、等级也全部吻合时不必再比封面
+        const bool same_name = !matches.empty() && matches.front().second == 1.0;
+        if (!jacket_img.empty() && (!same_name || observed_levels.isEmpty() || !is_confirmed())) {
+            jacket = MatchJacket(jacket_img, matches);
+        }
+    };
+    search(kCandidates);
     if (!is_confirmed()) {
+        // 可能是新歌、追加难度或等级改动
         spdlog::info("SusLoader: song not confirmed, refreshing songs cache");
-        GetSongs(true);
-        matches = SearchSongByName(song_name, exact_match);
+        if (GetSongs(true)) search(kCandidates);
+    }
+    if (jacket == JacketMatch::Different) {
+        // 可能是歌名错得太多，正确的歌没排进候选
+        spdlog::info("SusLoader: no candidate has this jacket, comparing all songs");
+        search(SIZE_MAX);
     }
     if (!exact_match) {
-        emit MatchesUpdated(matches);
+        const auto shown = std::min<std::size_t>(matches.size(), 5);
+        emit MatchesUpdated({matches.begin(), matches.begin() + shown});
     }
-    if (matches.empty()) {
+    // 手动输入的歌名可以只输入一部分，画面上的歌必须确认过
+    if (matches.empty() ||
+        (!jacket_img.empty() && jacket != JacketMatch::Same && !is_confirmed())) {
         spdlog::error("SusLoader: cannot find song for query: {}",
                       song_name.toUtf8().constData());
         return std::nullopt;
     }
     const auto& [selected, sim] = matches.front();
-    spdlog::info("SusLoader: selected song: {} (id={}, sim={:.2f})",
-                 selected.title.toUtf8().constData(), selected.id, sim);
-
-    if (!observed_levels.isEmpty()) {
-        if (!LevelsMatch(selected, observed_levels)) {
-            return std::nullopt;
-        }
-        spdlog::info("SusLoader: verified {} against {} multiplayer levels",
-                     selected.title.toStdString(), observed_levels.size());
-    }
+    spdlog::info("SusLoader: selected song: {} (id={}, sim={:.2f}, same jacket={})",
+                 selected.title.toUtf8().constData(), selected.id, sim,
+                 jacket == JacketMatch::Same);
     return selected;
 }
 
@@ -669,15 +752,7 @@ QByteArray SusLoader::FetchUrlWithRetry(const QUrl& initial_url, std::chrono::mi
     int last_http_status = 0;
     int last_qnet_error = 0;
     for (int attempt = 1; attempt <= max_attempts; ++attempt) {
-        QNetworkRequest req(url);
-        // storage.sekai.best 要求 UA 以 Mozilla/5.0 开头且带 Accept（Qt 默认不发送），否则返回 403
-        req.setHeader(QNetworkRequest::UserAgentHeader,
-                      QStringLiteral("Mozilla/5.0 pjsk-auto-play/1.0"));
-        req.setRawHeader("Accept", "*/*");
-        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setTransferTimeout(timeout);
-        QNetworkReply* reply = mgr.get(req);
+        QNetworkReply* reply = mgr.get(MakeRequest(url, timeout));
         loop.exec();
         const QVariant http_status_var =
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);

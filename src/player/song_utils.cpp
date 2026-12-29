@@ -117,6 +117,12 @@ cv::Mat GetSongNameImg(const cv::Mat& img, const Scene::Area& area) {
     return warped;
 }
 
+cv::Mat GetJacketImg(const cv::Mat& img, const Scene::Area& area) {
+    cv::Mat jacket;
+    cv::warpPerspective(img, jacket, area.M, cv::Size(area.width, area.height));
+    return jacket;
+}
+
 static MultiSongStatuses FindMultiSongStatus(const cv::Mat& img) {
     MultiSongStatuses res{};
     const auto scene = Scenes::GetScene(SceneId::MultiSongConfirm);

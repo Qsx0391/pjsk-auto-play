@@ -142,10 +142,10 @@ void AutoPlayer::MainLoop() {
                         if (!diff) {
                             continue;
                         }
-                        const auto song_name_img = GetSongNameImg(
-                            frame_.img, scene->GetArea(SceneItem::SongName));
                         const auto request = SusLoader::LoadSusByImg(
-                            song_name_img, DifficultyName(*diff));
+                            GetSongNameImg(frame_.img, scene->GetArea(SceneItem::SongName)),
+                            GetJacketImg(frame_.img, scene->GetArea(SceneItem::Jacket)),
+                            DifficultyName(*diff));
                         // 没有倒计时，可等谱面加载完，避免退回 CV
                         if (mode_ == PlayMode::kSolo && request.valid()) {
                             while (running() &&
@@ -175,6 +175,7 @@ void AutoPlayer::MainLoop() {
                         spdlog::info("Recognized levels:{}", levels_str);
                         song = SusLoader::IdentifySong(
                             GetSongNameImg(frame_.img, scene->GetArea(SceneItem::SongName)),
+                            GetJacketImg(frame_.img, scene->GetArea(SceneItem::Jacket)),
                             observed);
                         levels = song ? LevelsFromMap(song->levels) : recognized;
                         spdlog::info("Song levels from {}", song ? "song database" : "screen");

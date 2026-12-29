@@ -56,10 +56,9 @@ public:
                               bool force_download = false,
                               bool exact_match = false);
     static std::shared_future<std::shared_ptr<SusResult>> LoadSusByImg(
-        const cv::Mat& song_name_img, const QString& difficulty,
-        bool force_download = false, bool exact_match = false);
-    // 没有可核对的等级或等级不符时返回空
+        const cv::Mat& song_name_img, const cv::Mat& jacket_img, const QString& difficulty);
     static std::optional<SongInfo> IdentifySong(const cv::Mat& song_name_img,
+                                                const cv::Mat& jacket_img,
                                                 const DifficultyLevels& observed_levels);
     static std::shared_future<std::shared_ptr<SusResult>> LoadSusBySong(
         const SongInfo& song, const QString& difficulty);
@@ -89,13 +88,18 @@ private:
     inline static const QString kDefaultChartsDir  = QStringLiteral("charts");
     // clang-format on
 
-    void GetSongs(bool force_refresh = false);
+    static constexpr std::size_t kCandidates = 32;
+    // 找歌会等待这些请求，没响应要尽快放弃
+    static constexpr auto kLookupTimeout = std::chrono::seconds{3};
+
+    bool GetSongs(bool force_refresh = false);
     bool LoadSongsCache();
     void SaveSongsCache();
 
     // 数据目录：若设置了 PJSH_CHARTS_DIR 环境变量，则 songs_cache.json 与谱面文件
     // 都保存在该目录；否则回退到默认的相对路径 cache/ 与 charts/。
     static QString SongsCacheFilePath();
+    static QString HttpCacheDir();
     static QString ChartsDir();
     std::vector<SongInfo> FetchSongsFromRemote();
     QString GetChartData(int song_id, const QString& difficulty);
@@ -110,19 +114,26 @@ private:
     double CalculateSimilarity(const QString& query, const QString& target,
                                bool substring_match) const;
     std::vector<std::pair<SongInfo, double>> SearchSongByName(
-        const QString& song_name, bool exact_match = false);
+        const QString& song_name, const QString& difficulty, bool exact_match,
+        std::size_t limit);
+    // 封面相同的歌会移到最前；歌名最像的那首取不到封面时为 Unknown
+    enum class JacketMatch { Same, Different, Unknown };
+    JacketMatch MatchJacket(const cv::Mat& jacket_img,
+                            std::vector<std::pair<SongInfo, double>>& matches) const;
     std::shared_ptr<SusLoader::SusResult> LoadSusImpl(const QString& song_name,
                                                       const QString& difficulty,
                                                       bool force_download,
                                                       bool exact_match);
     std::optional<SongInfo> FindSong(const QString& song_name, const QString& difficulty,
-                                     bool exact_match, const DifficultyLevels& observed_levels);
+                                     bool exact_match, const DifficultyLevels& observed_levels = {},
+                                     const cv::Mat& jacket_img = {});
     std::shared_ptr<SusResult> LoadChartImpl(const SongInfo& selected, const QString& difficulty,
                                              bool force_download);
     std::shared_future<std::shared_ptr<SusResult>> StartLoad(
         std::function<std::shared_ptr<SusResult>()> work);
 
     QString MakeSafeFileName(const QString& base) const;
+    std::vector<cv::Mat> FetchJackets(const std::vector<int>& song_ids) const;
     QByteArray FetchUrlWithRetry(const QUrl& url,
                                  std::chrono::milliseconds timeout = std::chrono::seconds{10},
                                  const QString& http_cache_dir = {}) const;

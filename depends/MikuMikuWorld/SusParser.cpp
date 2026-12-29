@@ -176,6 +176,10 @@ namespace MikuMikuWorld
 			std::vector<std::string> speedChanges = split(lineData, ",");
 			for (const auto& change : speedChanges)
 			{
+				// A trailing comma leaves an entry without a speed
+				if (change.find(':') == std::string::npos)
+					continue;
+
 				int measure = 0;
 				int tick = 0;
 				float speed = 1.0f;
