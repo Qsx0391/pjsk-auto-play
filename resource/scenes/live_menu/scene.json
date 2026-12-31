@@ -16,12 +16,12 @@
         ]
     },
     "check": {
-        "height": 50,
+        "height": 85,
         "min_psnr": 35,
         "stable_ms": 250,
-        "width": 50,
-        "x": 900,
-        "y": 150
+        "width": 85,
+        "x": 915,
+        "y": 548
     },
     "points": {
     },

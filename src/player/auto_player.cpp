@@ -64,15 +64,15 @@ void AutoPlayer::MainLoop() {
         case PlayMode::kOnce:
             candidates = {SceneId::SoloSongPlaying, SceneId::MultiSongPlaying,
                           SceneId::SoloSongConfirm, SceneId::MultiSongConfirm,
-                          SceneId::ChallengeSongConfirm};
+                          SceneId::CheerfulSongConfirm, SceneId::ChallengeSongConfirm};
             break;
         case PlayMode::kSolo:
             candidates = {SceneId::SoloSongPlaying, SceneId::SoloSongConfirm, SceneId::SoloSongChoosing,
                           SceneId::MainMenu, SceneId::LiveMenu};
             break;
         case PlayMode::kMulti:
-            candidates = {SceneId::MultiSongPlaying,
-                          SceneId::MultiSongConfirm, SceneId::MultiModeChoosing,
+            candidates = {SceneId::MultiSongPlaying, SceneId::MultiSongConfirm,
+                          SceneId::CheerfulSongConfirm, SceneId::MultiModeChoosing,
                           SceneId::MultiSongChoosing, SceneId::MainMenu,
                           SceneId::LiveMenu};
             break;
@@ -157,12 +157,13 @@ void AutoPlayer::MainLoop() {
                         button = SceneItem::Confirm;
                     }
                     break;
-                case SceneId::MultiSongConfirm: {
+                case SceneId::MultiSongConfirm:
+                case SceneId::CheerfulSongConfirm: {
                     // 用曲库的等级选难度，个别数字识别失败也不影响
                     MultiSongLevels levels{};
                     std::optional<SusLoader::SongInfo> song;
                     if (std::holds_alternative<MaxLevel>(pc_.difficulty) || pc_.sus_mode) {
-                        const MultiSongLevels recognized = ReadMultiSongLevels(frame_.img);
+                        const MultiSongLevels recognized = ReadMultiSongLevels(frame_.img, *scene);
                         std::string levels_str;
                         SusLoader::DifficultyLevels observed;
                         for (std::size_t i = 0; i < kMultiDifficulties.size(); ++i) {
@@ -187,7 +188,7 @@ void AutoPlayer::MainLoop() {
                         }
                     }
 
-                    const auto selected = SelectMultiDifficulty(pc_.difficulty, frame_.img, levels);
+                    const auto selected = SelectMultiDifficulty(pc_.difficulty, frame_.img, *scene, levels);
                     if (pc_.sus_mode) {
                         // Keep this round tied to its own request, even when it must use CV.
                         multi_sus_request_.emplace();
@@ -279,9 +280,11 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
     }
 
     SceneStability result_stability([&] { return !running(); });
-    const auto result = result_stability.WaitForMatch(
-        {SceneId::MainMenu, SceneId::SoloLiveClear, SceneId::MultiLiveClear},
-        capture, 60s);
+    const bool multi = scene.id == SceneId::MultiSongPlaying;
+    // 多人结算页随活动变化，但「次へ」位置不变，不必先认出是哪一页
+    const auto result = multi
+        ? Scenes::GetScene(SceneId::MultiLiveClear)
+        : result_stability.WaitForMatch({SceneId::MainMenu, SceneId::SoloLiveClear}, capture, 60s);
     if (!result) {
         if (running()) {
             spdlog::warn("Auto play timed out waiting for the live clear screen");
@@ -293,7 +296,8 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
     }
 
     const auto next = result->GetButton(SceneItem::Next);
-    const auto deadline = SceneStability::Clock::now() + 60s;
+    // 血量归零会提前结束演奏，多人时须等整首歌放完
+    const auto deadline = SceneStability::Clock::now() + (multi ? 5min : 60s);
     while (running()) {
         UpdateFrame();
         if (result_stability.WaitForMatch(
@@ -304,7 +308,7 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
             spdlog::warn("Auto play timed out returning to the main menu");
             return false;
         }
-        if (!frame_.img.empty()) {
+        if (running() && !frame_.img.empty()) {
             touch_.TouchTap(next);
         }
     }
