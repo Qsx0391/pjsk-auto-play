@@ -308,7 +308,7 @@ bool AutoPlayer::PlayScene(const Scene& scene) {
             spdlog::warn("Auto play timed out returning to the main menu");
             return false;
         }
-        if (!frame_.img.empty()) {
+        if (running() && !frame_.img.empty()) {
             touch_.TouchTap(next);
         }
     }
