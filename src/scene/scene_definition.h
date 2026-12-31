@@ -9,6 +9,7 @@ namespace psh {
 
 enum class SceneId {
     ChallengeSongConfirm,
+    CheerfulSongConfirm,
     LiveMenu,
     MainMenu,
     MultiModeChoosing,

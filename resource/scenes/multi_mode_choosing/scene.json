@@ -12,12 +12,13 @@
         ]
     },
     "check": {
-        "height": 50,
+        "height": 32,
+        "method": "white_text",
         "min_psnr": 35,
         "stable_ms": 250,
-        "width": 50,
-        "x": 660,
-        "y": 390
+        "width": 118,
+        "x": 1096,
+        "y": 122
     },
     "points": {
     },

@@ -123,11 +123,10 @@ cv::Mat GetJacketImg(const cv::Mat& img, const Scene::Area& area) {
     return jacket;
 }
 
-static MultiSongStatuses FindMultiSongStatus(const cv::Mat& img) {
+static MultiSongStatuses FindMultiSongStatus(const cv::Mat& img, const Scene& scene) {
     MultiSongStatuses res{};
-    const auto scene = Scenes::GetScene(SceneId::MultiSongConfirm);
     for (std::size_t i = 0; i < res.size(); ++i) {
-        cv::Point pos = scene->GetPoint(kMultiDifficulties[i].status);
+        cv::Point pos = scene.GetPoint(kMultiDifficulties[i].status);
         cv::Vec3b color = img.at<cv::Vec3b>(pos);
 
         auto best = std::min_element(
@@ -141,20 +140,16 @@ static MultiSongStatuses FindMultiSongStatus(const cv::Mat& img) {
     return res;
 }
 
-MultiSongLevels ReadMultiSongLevels(const cv::Mat& img) {
+MultiSongLevels ReadMultiSongLevels(const cv::Mat& img, const Scene& scene) {
     MultiSongLevels levels{};
     if (img.empty() || img.type() != CV_8UC3) {
-        return levels;
-    }
-    const auto scene = Scenes::GetScene(SceneId::MultiSongConfirm);
-    if (!scene->Check(img)) {
         return levels;
     }
 
     std::vector<cv::Mat> crops(kMultiDifficulties.size());
     bool has_crop = false;
     for (std::size_t i = 0; i < kMultiDifficulties.size(); ++i) {
-        const auto center = scene->GetButton(kMultiDifficulties[i].button);
+        const auto center = scene.GetButton(kMultiDifficulties[i].button);
         if (HasDifficultyBadge(img, center, kDifficultyColors[i])) {
             crops[i] = PrepareLevelImage(img, center);
             has_crop |= !crops[i].empty();
@@ -181,13 +176,14 @@ MultiSongLevels LevelsFromMap(const QHash<QString, SongLevel>& levels) {
 }
 
 MultiDifficulty SelectMultiDifficulty(const DifficultySelection& selection,
-                                      const cv::Mat& image, const MultiSongLevels& levels) {
+                                      const cv::Mat& image, const Scene& scene,
+                                      const MultiSongLevels& levels) {
     return std::visit([&](const auto& policy) -> MultiDifficulty {
         using T = std::decay_t<decltype(policy)>;
         if constexpr (std::is_same_v<T, FixedDifficulty>) {
             return MultiDifficultyFor(policy.difficulty);
         } else if constexpr (std::is_same_v<T, AutoDifficulty>) {
-            const auto statuses = FindMultiSongStatus(image);
+            const auto statuses = FindMultiSongStatus(image, scene);
             QString status_str;
             for (const auto status : statuses)
                 status_str += QString::number(static_cast<int>(status)) + " ";

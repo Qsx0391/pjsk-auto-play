@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <stdexcept>
 
 using namespace psh;
@@ -52,15 +53,17 @@ int main(int argc, char** argv) {
         Scenes::Reload();
         const auto popup = Scenes::GetScene(SceneId::MultiRoomDisbanded2);
         Require(popup->GetButton(SceneItem::Confirm) == cv::Point(640, 424), "popup OK");
+        const std::vector<SceneId> multi = {
+            SceneId::MultiRoomDisbanded2, SceneId::MultiRoomDisbanded, SceneId::MultiSongPlaying,
+            SceneId::MultiSongConfirm, SceneId::CheerfulSongConfirm, SceneId::MultiModeChoosing,
+            SceneId::MultiSongChoosing, SceneId::MainMenu, SceneId::LiveMenu};
         for (const auto& definition : GetSceneDefinitions()) {
             const auto sample = Scenes::GetScene(definition.id);
-            const auto match = Scenes::MatchScene(
-                {SceneId::MultiRoomDisbanded2, SceneId::MultiRoomDisbanded}, sample->full_img);
-            if (sample->id == SceneId::MultiRoomDisbanded2 ||
-                sample->id == SceneId::MultiRoomDisbanded) {
-                Require(match && match->id == sample->id, "wrong disband scene");
+            const auto match = Scenes::MatchScene(multi, sample->full_img);
+            if (std::find(multi.begin(), multi.end(), sample->id) != multi.end()) {
+                Require(match && match->id == sample->id, "wrong multi scene");
             } else {
-                Require(!match, "false disband detection");
+                Require(!match, "false multi detection");
             }
         }
     }
